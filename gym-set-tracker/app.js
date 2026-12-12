@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = 'v2.14';
+  const APP_VERSION = 'v2.15';
   const STORAGE_KEY = 'ironlog_sets_v1';
   const SETTINGS_KEY = 'ironlog_settings_v1';
   const TEMPLATES_KEY = 'ironlog_templates_v1';
@@ -307,20 +307,118 @@
     scheduleCloudSync();
   }
 
-  function extractOrderedExercises(list) {
+  function normalizeExerciseEntry(item) {
+    if (typeof item === 'string') {
+      const clean = normalizeWorkoutName(item);
+      if (!clean) return null;
+      return { name: clean, setType: 'normal', repMin: null, repMax: null };
+    }
+    if (!item || typeof item !== 'object') return null;
+    const rawName =
+      typeof item.name === 'string'
+        ? item.name
+        : typeof item.workout === 'string'
+          ? item.workout
+          : '';
+    const clean = normalizeWorkoutName(rawName);
+    if (!clean) return null;
+    const setType = ['top', 'backoff', 'normal'].includes(item.setType) ? item.setType : 'normal';
+
+    const parseRepVal = (val) => {
+      if (val === null || val === undefined || val === '') return null;
+      const n = parseInt(val, 10);
+      return Number.isFinite(n) && n >= 1 && n <= 999 ? n : null;
+    };
+
+    let repMin = parseRepVal(item.repMin);
+    let repMax = parseRepVal(item.repMax);
+    if (repMin !== null && repMax !== null && repMin > repMax) {
+      const tmp = repMin;
+      repMin = repMax;
+      repMax = tmp;
+    }
+
+    return { name: clean, setType, repMin, repMax };
+  }
+
+  function normalizeExerciseList(list) {
+    if (!Array.isArray(list)) return [];
     const out = [];
-    const seen = new Set();
+    const byKey = new Map();
     for (const item of list) {
-      const name = typeof item === 'string' ? item : item && item.workout;
-      if (!name) continue;
-      const clean = normalizeWorkoutName(name);
-      const key = clean.toLowerCase();
-      if (clean && !seen.has(key)) {
-        seen.add(key);
-        out.push(clean);
+      const entry = normalizeExerciseEntry(item);
+      if (!entry) continue;
+      const key = entry.name.toLowerCase();
+      if (!byKey.has(key)) {
+        byKey.set(key, entry);
+        out.push(entry);
+      } else {
+        const existing = byKey.get(key);
+        // When deriving from logged day sets, keep Top Set priority if any set was a Top Set
+        if (entry.setType === 'top' && existing.setType !== 'top') {
+          existing.setType = 'top';
+        }
+        if (existing.repMin === null && entry.repMin !== null) existing.repMin = entry.repMin;
+        if (existing.repMax === null && entry.repMax !== null) existing.repMax = entry.repMax;
       }
     }
     return out;
+  }
+
+  function extractOrderedExercises(list) {
+    return normalizeExerciseList(list).map((e) => e.name);
+  }
+
+  function formatRepRange(entry, withUnit = true) {
+    if (!entry) return '';
+    const min = entry.repMin;
+    const max = entry.repMax;
+    if (min === null && max === null) return '';
+    const suffix = withUnit ? ' reps' : '';
+    if (min !== null && max !== null) {
+      return min === max ? `${min}${suffix}` : `${min}–${max}${suffix}`;
+    }
+    if (min !== null) return `${min}+${suffix}`;
+    return `≤${max}${suffix}`;
+  }
+
+  function renderExerciseTargetMetaHtml(entry) {
+    if (!entry || typeof entry !== 'object') return '';
+    const parts = [];
+    if (entry.setType && entry.setType !== 'normal') {
+      const meta = SET_TYPE_META[entry.setType] || SET_TYPE_META.normal;
+      parts.push(`<span class="mini-badge ${meta.badgeClass}">${meta.short}</span>`);
+    }
+    const repText = formatRepRange(entry, true);
+    if (repText) {
+      parts.push(`<span class="tpl-rep-pill">${escapeHtml(repText)}</span>`);
+    }
+    if (parts.length === 0) return '';
+    return `<span class="tpl-ex-target-meta">${parts.join('')}</span>`;
+  }
+
+  function findTemplateExerciseConfig(workoutKey) {
+    if (!workoutKey) return null;
+    if (activePlan && Array.isArray(activePlan.exercises)) {
+      const activeMatch = activePlan.exercises.find(
+        (ex) => ex && ex.name && ex.name.toLowerCase() === workoutKey
+      );
+      if (activeMatch) return activeMatch;
+    }
+    let fallback = null;
+    for (const tpl of templates) {
+      if (!tpl || !Array.isArray(tpl.exercises)) continue;
+      const match = tpl.exercises.find(
+        (ex) => ex && ex.name && ex.name.toLowerCase() === workoutKey
+      );
+      if (match) {
+        if (match.repMin !== null || match.repMax !== null || match.setType !== 'normal') {
+          return match;
+        }
+        if (!fallback) fallback = match;
+      }
+    }
+    return fallback;
   }
 
   function getColorMeta(colorId) {
@@ -354,9 +452,9 @@
         .map((t, idx) => {
           if (!t || typeof t.name !== 'string') return null;
           const exercises = Array.isArray(t.exercises)
-            ? extractOrderedExercises(t.exercises)
+            ? normalizeExerciseList(t.exercises)
             : Array.isArray(t.items)
-              ? extractOrderedExercises(t.items)
+              ? normalizeExerciseList(t.items)
               : [];
           if (exercises.length === 0) return null;
           const fallbackColor = TEMPLATE_COLORS[idx % TEMPLATE_COLORS.length].id;
@@ -470,9 +568,9 @@
       const parsed = JSON.parse(raw);
       if (!parsed || typeof parsed.name !== 'string') return null;
       const exercises = Array.isArray(parsed.exercises)
-        ? extractOrderedExercises(parsed.exercises)
+        ? normalizeExerciseList(parsed.exercises)
         : Array.isArray(parsed.items)
-          ? extractOrderedExercises(parsed.items)
+          ? normalizeExerciseList(parsed.items)
           : [];
       if (exercises.length === 0) return null;
       const todayKey = getTodayKey();
@@ -699,7 +797,26 @@
 
     const unit = refSet.unit || settings.unit;
     const step = unit === 'lb' ? 5 : 2.5;
-    const repCap = selectedSetType === 'top' ? 10 : 12;
+    const defaultCap = selectedSetType === 'top' ? 10 : 12;
+    const defaultFloor = selectedSetType === 'top' ? 6 : 8;
+
+    const tplCfg = findTemplateExerciseConfig(workoutKey);
+    const useTplRange = Boolean(
+      tplCfg &&
+        (tplCfg.repMin !== null || tplCfg.repMax !== null) &&
+        (tplCfg.setType === selectedSetType || tplCfg.setType === 'normal')
+    );
+
+    const repCap = useTplRange
+      ? tplCfg.repMax !== null
+        ? tplCfg.repMax
+        : Math.max(defaultCap, tplCfg.repMin + 2)
+      : defaultCap;
+    const repFloor = useTplRange
+      ? tplCfg.repMin !== null
+        ? tplCfg.repMin
+        : Math.max(defaultFloor, repCap - 2)
+      : defaultFloor;
 
     let targetWeight = refSet.weight;
     let targetReps = refSet.reps + 1;
@@ -707,7 +824,9 @@
 
     if (refSet.reps >= repCap) {
       targetWeight = Math.round((refSet.weight + step) * 100) / 100;
-      targetReps = Math.max(selectedSetType === 'top' ? 6 : 8, refSet.reps - 2);
+      targetReps = useTplRange
+        ? repFloor
+        : Math.max(defaultFloor, refSet.reps - 2);
       deltaLabel = `+${formatWeight(step)} ${unit}`;
     }
 
@@ -734,13 +853,15 @@
 
     const typeShort = (SET_TYPE_META[selectedSetType] || SET_TYPE_META.normal).short;
     const setNum = todaySameType.length + 1;
+    const baseLabel = prevSameType.length > 0 ? `${typeShort} #${setNum}` : `Set #${todayExerciseSets.length + 1}`;
+    const rangeTag = useTplRange ? ` · ${formatRepRange(tplCfg, false)}` : '';
 
     return {
       weight: targetWeight,
       reps: targetReps,
       unit,
       deltaLabel,
-      label: prevSameType.length > 0 ? `${typeShort} #${setNum}` : `Set #${todayExerciseSets.length + 1}`,
+      label: `${baseLabel}${rangeTag}`,
       hitOverloadToday
     };
   }
@@ -756,7 +877,15 @@
 
     const key = rawName.toLowerCase();
     const matching = sets.filter((s) => s.workout.toLowerCase() === key);
+    const tplCfg = findTemplateExerciseConfig(key);
+    const tplTargetMeta = tplCfg ? renderExerciseTargetMetaHtml(tplCfg) : '';
+
     if (matching.length === 0) {
+      if (tplTargetMeta) {
+        lastSessionHint.innerHTML = `<div class="last-session-line"><span class="last-session-label">Template target:</span>${tplTargetMeta}</div>`;
+        lastSessionHint.classList.remove('hidden');
+        return;
+      }
       lastSessionHint.classList.add('hidden');
       lastSessionHint.innerHTML = '';
       return;
@@ -948,7 +1077,7 @@
     }
     for (const tpl of templates) {
       for (const ex of tpl.exercises) {
-        const clean = normalizeWorkoutName(ex);
+        const clean = normalizeWorkoutName(typeof ex === 'string' ? ex : ex.name);
         const key = clean.toLowerCase();
         if (!map.has(key)) map.set(key, { name: clean, setCount: 0, tplCount: 0 });
         map.get(key).tplCount++;
@@ -1048,10 +1177,12 @@
 
     let updatedTemplates = 0;
     for (const tpl of templates) {
-      const hadMatch = tpl.exercises.some((ex) => ex.toLowerCase() === fromKey);
+      const hadMatch = tpl.exercises.some((ex) => ex.name.toLowerCase() === fromKey);
       if (hadMatch) {
-        tpl.exercises = extractOrderedExercises(
-          tpl.exercises.map((ex) => (ex.toLowerCase() === fromKey ? toName : ex))
+        tpl.exercises = normalizeExerciseList(
+          tpl.exercises.map((ex) =>
+            ex.name.toLowerCase() === fromKey ? { ...ex, name: toName } : ex
+          )
         );
         updatedTemplates++;
       }
@@ -1059,10 +1190,12 @@
     if (updatedTemplates > 0) saveTemplates();
 
     if (activePlan && Array.isArray(activePlan.exercises)) {
-      const hadActive = activePlan.exercises.some((ex) => ex.toLowerCase() === fromKey);
+      const hadActive = activePlan.exercises.some((ex) => ex.name.toLowerCase() === fromKey);
       if (hadActive) {
-        activePlan.exercises = extractOrderedExercises(
-          activePlan.exercises.map((ex) => (ex.toLowerCase() === fromKey ? toName : ex))
+        activePlan.exercises = normalizeExerciseList(
+          activePlan.exercises.map((ex) =>
+            ex.name.toLowerCase() === fromKey ? { ...ex, name: toName } : ex
+          )
         );
         activePlan.manualDone = activePlan.manualDone.map((k) =>
           k === fromKey ? toName.toLowerCase() : k
@@ -1229,7 +1362,8 @@
     activePlan.activeIndex = index;
     saveActivePlan();
 
-    const workoutName = activePlan.exercises[index];
+    const entry = activePlan.exercises[index];
+    const workoutName = entry.name;
     workoutInput.value = workoutName;
     remarkInput.value = '';
 
@@ -1237,7 +1371,6 @@
     if (recent) {
       weightInput.value = formatWeight(recent.weight);
       repsInput.value = String(recent.reps);
-      setFormType(recent.setType || 'normal');
       if (recent.unit && recent.unit !== settings.unit) {
         settings.unit = recent.unit === 'lb' ? 'lb' : 'kg';
         saveSettings();
@@ -1245,9 +1378,11 @@
       }
     } else {
       weightInput.value = '';
-      repsInput.value = '';
-      setFormType('normal');
+      repsInput.value = entry.repMin !== null ? String(entry.repMin) : '';
     }
+
+    // Apply the template's configured set type (Normal / Top Set / Backoff)
+    setFormType(entry.setType || (recent && recent.setType) || 'normal');
 
     updateClearWorkoutBtn();
     renderWorkoutSuggestions();
@@ -1261,7 +1396,7 @@
   }
 
   function startFollowingWorkout(name, exercisesList, colorId) {
-    const exercises = extractOrderedExercises(exercisesList);
+    const exercises = normalizeExerciseList(exercisesList);
     if (exercises.length === 0) {
       showToast('No exercises to follow');
       return;
@@ -1292,7 +1427,7 @@
     // Always start with the FIRST exercise in the workout routine
     selectPlanExercise(0, false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
-    showToast(`Following "${name}" · Start: ${exercises[0]}`);
+    showToast(`Following "${name}" · Start: ${exercises[0].name}`);
   }
 
   function startFollowingDate(dateKey) {
@@ -1327,8 +1462,10 @@
 
   function getNextUnfinishedExerciseIndex() {
     if (!activePlan) return -1;
-    const isDone = (ex) =>
-      getTodaySetCountForWorkout(ex) > 0 || activePlan.manualDone.includes(ex.toLowerCase());
+    const isDone = (ex) => {
+      const name = ex.name;
+      return getTodaySetCountForWorkout(name) > 0 || activePlan.manualDone.includes(name.toLowerCase());
+    };
 
     for (let i = activePlan.activeIndex + 1; i < activePlan.exercises.length; i++) {
       if (!isDone(activePlan.exercises[i])) return i;
@@ -1356,7 +1493,8 @@
     let doneCount = 0;
 
     activePlanList.innerHTML = activePlan.exercises
-      .map((exName, idx) => {
+      .map((ex, idx) => {
+        const exName = ex.name;
         const todayCount = getTodaySetCountForWorkout(exName);
         const manual = activePlan.manualDone.includes(exName.toLowerCase());
         const isDone = todayCount > 0 || manual;
@@ -1375,13 +1513,14 @@
 
         const countLabel =
           todayCount > 0 ? `${todayCount} ${todayCount === 1 ? 'set' : 'sets'}` : '0 sets';
+        const targetMetaHtml = renderExerciseTargetMetaHtml(ex);
 
         return `
           <div class="plan-row ${isDone ? 'done' : ''} ${isCurrent ? 'current' : ''}" data-plan-index="${idx}">
             <div class="plan-row-left">
               <button type="button" class="plan-check-btn" data-plan-check="${escapeHtml(exName)}" aria-label="Toggle exercise done">${isDone ? '✓' : idx + 1}</button>
               <div class="plan-row-info">
-                <div class="plan-row-workout">${escapeHtml(exName)}</div>
+                <div class="plan-row-workout">${escapeHtml(exName)}${targetMetaHtml}</div>
                 <div class="plan-row-meta">${refText}</div>
               </div>
             </div>
@@ -1396,7 +1535,7 @@
     const nextIdx = getNextUnfinishedExerciseIndex();
     if (nextIdx !== -1 && activePlan.exercises[nextIdx]) {
       planNextBar.classList.remove('hidden');
-      planNextBtn.textContent = `Next → ${activePlan.exercises[nextIdx]}`;
+      planNextBtn.textContent = `Next → ${activePlan.exercises[nextIdx].name}`;
       planNextBtn.dataset.nextIndex = String(nextIdx);
     } else {
       planNextBar.classList.add('hidden');
@@ -1411,12 +1550,8 @@
     }).join('');
   }
 
-  function renderTemplateEditorExercises() {
-    const count = pendingTemplateExercises.length;
-    templateExCountLabel.textContent = `${count} ${count === 1 ? 'exercise' : 'exercises'}`;
-
-    // Quick-add suggestions from logged history (excluding already-added ones)
-    const addedSet = new Set(pendingTemplateExercises.map((e) => e.toLowerCase()));
+  function renderTemplateExSuggestions() {
+    const addedSet = new Set(pendingTemplateExercises.map((e) => e.name.toLowerCase()));
     const query = templateAddExerciseInput.value.trim().toLowerCase();
     const candidates = getUniqueWorkouts()
       .filter((w) => !addedSet.has(w.toLowerCase()))
@@ -1429,6 +1564,13 @@
           `<button type="button" class="chip" data-tpl-suggest="${escapeHtml(name)}">+ ${escapeHtml(name)}</button>`
       )
       .join('');
+  }
+
+  function renderTemplateEditorExercises() {
+    const count = pendingTemplateExercises.length;
+    templateExCountLabel.textContent = `${count} ${count === 1 ? 'exercise' : 'exercises'}`;
+
+    renderTemplateExSuggestions();
 
     if (count === 0) {
       templateEditorList.innerHTML =
@@ -1438,16 +1580,31 @@
 
     templateEditorList.innerHTML = pendingTemplateExercises
       .map(
-        (exName, idx) => `
+        (ex, idx) => `
           <div class="tpl-editor-item">
-            <div class="tpl-editor-left">
-              <span class="tpl-editor-num">${idx + 1}</span>
-              <span class="tpl-editor-name">${escapeHtml(exName)}</span>
+            <div class="tpl-editor-top">
+              <div class="tpl-editor-left">
+                <span class="tpl-editor-num">${idx + 1}</span>
+                <span class="tpl-editor-name">${escapeHtml(ex.name)}</span>
+              </div>
+              <div class="tpl-editor-controls">
+                <button type="button" class="tpl-ctrl-btn" data-tpl-move-up="${idx}" ${idx === 0 ? 'disabled' : ''} aria-label="Move up">↑</button>
+                <button type="button" class="tpl-ctrl-btn" data-tpl-move-down="${idx}" ${idx === count - 1 ? 'disabled' : ''} aria-label="Move down">↓</button>
+                <button type="button" class="tpl-ctrl-btn danger" data-tpl-remove="${idx}" aria-label="Remove">✕</button>
+              </div>
             </div>
-            <div class="tpl-editor-controls">
-              <button type="button" class="tpl-ctrl-btn" data-tpl-move-up="${idx}" ${idx === 0 ? 'disabled' : ''} aria-label="Move up">↑</button>
-              <button type="button" class="tpl-ctrl-btn" data-tpl-move-down="${idx}" ${idx === count - 1 ? 'disabled' : ''} aria-label="Move down">↓</button>
-              <button type="button" class="tpl-ctrl-btn danger" data-tpl-remove="${idx}" aria-label="Remove">✕</button>
+            <div class="tpl-editor-config">
+              <div class="tpl-type-group" role="group" aria-label="Default set type">
+                <button type="button" class="tpl-type-pill ${ex.setType === 'normal' ? 'active' : ''}" data-tpl-type-idx="${idx}" data-tpl-set-type="normal">Normal</button>
+                <button type="button" class="tpl-type-pill ${ex.setType === 'top' ? 'active' : ''}" data-tpl-type-idx="${idx}" data-tpl-set-type="top">Top</button>
+                <button type="button" class="tpl-type-pill ${ex.setType === 'backoff' ? 'active' : ''}" data-tpl-type-idx="${idx}" data-tpl-set-type="backoff">Backoff</button>
+              </div>
+              <div class="tpl-rep-range">
+                <input type="number" class="tpl-rep-input" data-tpl-rep-min="${idx}" inputmode="numeric" min="1" max="999" placeholder="6" value="${ex.repMin !== null ? ex.repMin : ''}" aria-label="Min target reps" />
+                <span>–</span>
+                <input type="number" class="tpl-rep-input" data-tpl-rep-max="${idx}" inputmode="numeric" min="1" max="999" placeholder="12" value="${ex.repMax !== null ? ex.repMax : ''}" aria-label="Max target reps" />
+                <span>reps</span>
+              </div>
             </div>
           </div>
         `
@@ -1458,11 +1615,16 @@
   function addExerciseToPendingTemplate(rawName) {
     const clean = normalizeWorkoutName(rawName);
     if (!clean) return false;
-    if (pendingTemplateExercises.some((e) => e.toLowerCase() === clean.toLowerCase())) {
+    if (pendingTemplateExercises.some((e) => e.name.toLowerCase() === clean.toLowerCase())) {
       showToast('Already in template');
       return false;
     }
-    pendingTemplateExercises.push(clean);
+    pendingTemplateExercises.push({
+      name: clean,
+      setType: 'normal',
+      repMin: null,
+      repMax: null
+    });
     templateAddExerciseInput.value = '';
     renderTemplateEditorExercises();
     return true;
@@ -1493,7 +1655,7 @@
     const sorted = [...sourceSets].sort(
       (a, b) => new Date(a.createdAt) - new Date(b.createdAt)
     );
-    const exercises = extractOrderedExercises(sorted);
+    const exercises = normalizeExerciseList(sorted);
     if (exercises.length === 0) {
       showToast('No exercises to save');
       return;
@@ -1532,7 +1694,7 @@
 
     editingTemplateId = tpl.id;
     pendingTemplateDateKey = null;
-    pendingTemplateExercises = [...tpl.exercises];
+    pendingTemplateExercises = tpl.exercises.map((ex) => ({ ...ex }));
     selectedTemplateColor = getColorMeta(tpl.color).id;
     templateAddExerciseInput.value = '';
 
@@ -1582,6 +1744,8 @@
       return;
     }
 
+    const cleanedExercises = normalizeExerciseList(pendingTemplateExercises);
+
     // Mode 1: Editing an existing saved template (name, color, and exercises)
     if (editingTemplateId) {
       const tpl = templates.find((t) => t.id === editingTemplateId);
@@ -1589,13 +1753,13 @@
         const oldName = tpl.name;
         tpl.name = name;
         tpl.color = selectedTemplateColor;
-        tpl.exercises = [...pendingTemplateExercises];
+        tpl.exercises = cleanedExercises.map((ex) => ({ ...ex }));
         saveTemplates();
 
         if (activePlan && activePlan.name.toLowerCase() === oldName.toLowerCase()) {
           activePlan.name = name;
           activePlan.color = selectedTemplateColor;
-          activePlan.exercises = [...pendingTemplateExercises];
+          activePlan.exercises = cleanedExercises.map((ex) => ({ ...ex }));
           if (activePlan.activeIndex >= activePlan.exercises.length) {
             activePlan.activeIndex = 0;
           }
@@ -1614,7 +1778,7 @@
       if (existing) {
         existing.name = name;
         existing.color = selectedTemplateColor;
-        existing.exercises = [...pendingTemplateExercises];
+        existing.exercises = cleanedExercises.map((ex) => ({ ...ex }));
         existing.createdAt = new Date().toISOString();
       } else {
         templates.unshift({
@@ -1622,7 +1786,7 @@
           name,
           color: selectedTemplateColor,
           createdAt: new Date().toISOString(),
-          exercises: [...pendingTemplateExercises]
+          exercises: cleanedExercises.map((ex) => ({ ...ex }))
         });
       }
       saveTemplates();
@@ -1643,7 +1807,7 @@
       if (existing) {
         existing.name = name;
         existing.color = selectedTemplateColor;
-        existing.exercises = [...pendingTemplateExercises];
+        existing.exercises = cleanedExercises.map((ex) => ({ ...ex }));
         existing.createdAt = new Date().toISOString();
       } else {
         templates.unshift({
@@ -1651,7 +1815,7 @@
           name,
           color: selectedTemplateColor,
           createdAt: new Date().toISOString(),
-          exercises: [...pendingTemplateExercises]
+          exercises: cleanedExercises.map((ex) => ({ ...ex }))
         });
       }
       saveTemplates();
@@ -1923,14 +2087,15 @@
     templatesList.innerHTML = templates
       .map((tpl) => {
         const previewHtml = tpl.exercises
-          .map((exName, idx) => {
-            const ref = getLastSessionReference(exName);
+          .map((ex, idx) => {
+            const ref = getLastSessionReference(ex.name);
             const rightText = ref
               ? `${formatWeight(ref.set.weight)}${escapeHtml(ref.set.unit || 'kg')} × ${ref.set.reps}`
               : '—';
+            const targetMetaHtml = renderExerciseTargetMetaHtml(ex);
             return `
               <div class="template-ex-line">
-                <span>${idx + 1}. ${escapeHtml(exName)}</span>
+                <span>${idx + 1}. ${escapeHtml(ex.name)}${targetMetaHtml}</span>
                 <span class="template-ex-sets">Last: ${rightText}</span>
               </div>
             `;
@@ -3826,7 +3991,7 @@
     // Sync active exercise highlight if following a workout routine
     if (activePlan) {
       const matchIdx = activePlan.exercises.findIndex(
-        (ex) => ex.toLowerCase() === workout.toLowerCase()
+        (ex) => ex.name.toLowerCase() === workout.toLowerCase()
       );
       if (matchIdx !== -1) {
         activePlan.activeIndex = matchIdx;
@@ -4018,9 +4183,9 @@
         for (const t of parsed.templates) {
           if (!t || typeof t.name !== 'string') continue;
           const exercises = Array.isArray(t.exercises)
-            ? extractOrderedExercises(t.exercises)
+            ? normalizeExerciseList(t.exercises)
             : Array.isArray(t.items)
-              ? extractOrderedExercises(t.items)
+              ? normalizeExerciseList(t.items)
               : [];
           const cleanName = normalizeWorkoutName(t.name);
           if (exercises.length > 0 && cleanName) {
@@ -4688,7 +4853,7 @@
       addExerciseToPendingTemplate(templateAddExerciseInput.value);
       templateAddExerciseInput.focus();
     });
-    templateAddExerciseInput.addEventListener('input', renderTemplateEditorExercises);
+    templateAddExerciseInput.addEventListener('input', renderTemplateExSuggestions);
     templateAddExerciseInput.addEventListener('keydown', (e) => {
       if (e.key === 'Enter') {
         e.preventDefault();
@@ -4701,6 +4866,21 @@
       addExerciseToPendingTemplate(chip.dataset.tplSuggest);
     });
     templateEditorList.addEventListener('click', (e) => {
+      const typeBtn = e.target.closest('[data-tpl-set-type]');
+      if (typeBtn) {
+        const idx = parseInt(typeBtn.dataset.tplTypeIdx, 10);
+        const setType = typeBtn.dataset.tplSetType;
+        if (pendingTemplateExercises[idx] && ['normal', 'top', 'backoff'].includes(setType)) {
+          pendingTemplateExercises[idx].setType = setType;
+          const group = typeBtn.closest('.tpl-type-group');
+          if (group) {
+            group.querySelectorAll('.tpl-type-pill').forEach((btn) => {
+              btn.classList.toggle('active', btn === typeBtn);
+            });
+          }
+        }
+        return;
+      }
       const upBtn = e.target.closest('[data-tpl-move-up]');
       if (upBtn) {
         const idx = parseInt(upBtn.dataset.tplMoveUp, 10);
@@ -4728,6 +4908,27 @@
         const idx = parseInt(removeBtn.dataset.tplRemove, 10);
         pendingTemplateExercises.splice(idx, 1);
         renderTemplateEditorExercises();
+      }
+    });
+    templateEditorList.addEventListener('input', (e) => {
+      const minInput = e.target.closest('[data-tpl-rep-min]');
+      if (minInput) {
+        const idx = parseInt(minInput.dataset.tplRepMin, 10);
+        if (pendingTemplateExercises[idx]) {
+          const val = parseInt(minInput.value, 10);
+          pendingTemplateExercises[idx].repMin =
+            Number.isFinite(val) && val >= 1 && val <= 999 ? val : null;
+        }
+        return;
+      }
+      const maxInput = e.target.closest('[data-tpl-rep-max]');
+      if (maxInput) {
+        const idx = parseInt(maxInput.dataset.tplRepMax, 10);
+        if (pendingTemplateExercises[idx]) {
+          const val = parseInt(maxInput.value, 10);
+          pendingTemplateExercises[idx].repMax =
+            Number.isFinite(val) && val >= 1 && val <= 999 ? val : null;
+        }
       }
     });
 
