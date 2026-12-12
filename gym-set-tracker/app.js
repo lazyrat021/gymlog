@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = 'v2.16';
+  const APP_VERSION = 'v2.17';
   const STORAGE_KEY = 'ironlog_sets_v1';
   const SETTINGS_KEY = 'ironlog_settings_v1';
   const TEMPLATES_KEY = 'ironlog_templates_v1';
@@ -28,6 +28,15 @@
     backoff: { label: 'Backoff', short: 'Backoff', badgeClass: 'badge-backoff' },
     normal: { label: 'Normal', short: 'Normal', badgeClass: 'badge-normal' }
   };
+
+  const SET_TYPE_ORDER = ['normal', 'top', 'backoff'];
+
+  const SET_PLAN_PRESETS = [
+    { id: '3n', label: '3N', title: '3 Normal sets', blocks: [{ type: 'normal', count: 3 }] },
+    { id: '1t1b', label: '1T+1B', title: '1 Top + 1 Backoff', blocks: [{ type: 'top', count: 1 }, { type: 'backoff', count: 1 }] },
+    { id: '2t1b', label: '2T+1B', title: '2 Top + 1 Backoff', blocks: [{ type: 'top', count: 2 }, { type: 'backoff', count: 1 }] },
+    { id: '1t2b', label: '1T+2B', title: '1 Top + 2 Backoff', blocks: [{ type: 'top', count: 1 }, { type: 'backoff', count: 2 }] }
+  ];
 
   // --- State ---
   let sets = loadSets();
@@ -319,11 +328,160 @@
     scheduleCloudSync();
   }
 
+  function parseOptionalRepVal(val) {
+    if (val === null || val === undefined || val === '') return null;
+    const n = parseInt(val, 10);
+    return Number.isFinite(n) && n >= 1 && n <= 999 ? n : null;
+  }
+
+  function normalizeSetBlock(raw, fallbackRepMin = null, fallbackRepMax = null) {
+    if (!raw || typeof raw !== 'object') return null;
+    const rawType =
+      typeof raw.type === 'string'
+        ? raw.type
+        : typeof raw.setType === 'string'
+          ? raw.setType
+          : 'normal';
+    const typeLower = rawType.trim().toLowerCase();
+    const type = ['top', 'backoff', 'normal'].includes(typeLower) ? typeLower : 'normal';
+    const parsedCount = parseInt(raw.count, 10);
+    const count = Number.isFinite(parsedCount) ? Math.min(20, Math.max(1, parsedCount)) : 1;
+
+    let repMin = raw.repMin !== undefined ? parseOptionalRepVal(raw.repMin) : fallbackRepMin;
+    let repMax = raw.repMax !== undefined ? parseOptionalRepVal(raw.repMax) : fallbackRepMax;
+    if (repMin !== null && repMax !== null && repMin > repMax) {
+      const tmp = repMin;
+      repMin = repMax;
+      repMax = tmp;
+    }
+    return { type, count, repMin, repMax };
+  }
+
+  function cloneExerciseEntry(ex) {
+    return {
+      name: ex.name,
+      setType: ex.setType || 'normal',
+      repMin: ex.repMin !== undefined ? ex.repMin : null,
+      repMax: ex.repMax !== undefined ? ex.repMax : null,
+      sets: Array.isArray(ex.sets) ? ex.sets.map((b) => ({ ...b })) : []
+    };
+  }
+
+  function syncExercisePrimaryFields(ex) {
+    if (!ex || typeof ex !== 'object') return;
+    if (Array.isArray(ex.sets) && ex.sets.length > 0) {
+      ex.setType = ex.sets[0].type || 'normal';
+      ex.repMin = ex.sets[0].repMin !== undefined ? ex.sets[0].repMin : null;
+      ex.repMax = ex.sets[0].repMax !== undefined ? ex.sets[0].repMax : null;
+    }
+  }
+
+  function getEditorBlocksForExercise(ex) {
+    if (ex && Array.isArray(ex.sets) && ex.sets.length > 0) {
+      return ex.sets.map((b) => ({ ...b }));
+    }
+    return [
+      {
+        type: ex && ['top', 'backoff', 'normal'].includes(ex.setType) ? ex.setType : 'normal',
+        count: 1,
+        repMin: ex && ex.repMin !== undefined ? ex.repMin : null,
+        repMax: ex && ex.repMax !== undefined ? ex.repMax : null
+      }
+    ];
+  }
+
+  function getExercisePlannedTotalSets(entry) {
+    if (!entry || !Array.isArray(entry.sets) || entry.sets.length === 0) return 0;
+    return entry.sets.reduce((sum, b) => sum + (b.count || 0), 0);
+  }
+
+  function getTemplateTotalPlannedSets(tpl) {
+    if (!tpl || !Array.isArray(tpl.exercises)) return 0;
+    return tpl.exercises.reduce((sum, ex) => sum + getExercisePlannedTotalSets(ex), 0);
+  }
+
+  function getMatchingPresetId(blocks) {
+    if (!Array.isArray(blocks) || blocks.length === 0) return '';
+    for (const preset of SET_PLAN_PRESETS) {
+      if (preset.blocks.length !== blocks.length) continue;
+      const allMatch = preset.blocks.every(
+        (pb, i) => blocks[i].type === pb.type && blocks[i].count === pb.count
+      );
+      if (allMatch) return preset.id;
+    }
+    return '';
+  }
+
+  function getExercisePlanProgress(entry, dateKey = getTodayKey()) {
+    if (!entry || !entry.name) return null;
+    const key = entry.name.toLowerCase();
+    const dayExSets = sets
+      .filter((s) => s.date === dateKey && s.workout.toLowerCase() === key)
+      .sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
+
+    const blocks = Array.isArray(entry.sets) ? entry.sets : [];
+    const totalPlanned = getExercisePlannedTotalSets(entry);
+    const loggedCount = dayExSets.length;
+
+    if (blocks.length === 0 || totalPlanned === 0) {
+      return {
+        hasExplicitPlan: false,
+        totalPlanned: 0,
+        loggedCount,
+        isComplete: loggedCount > 0,
+        nextSlot: null,
+        blockStatuses: []
+      };
+    }
+
+    const avail = { normal: 0, top: 0, backoff: 0 };
+    for (const s of dayExSets) {
+      const t = ['top', 'backoff', 'normal'].includes(s.setType) ? s.setType : 'normal';
+      avail[t]++;
+    }
+
+    let nextSlot = null;
+    const blockStatuses = [];
+
+    for (let bIdx = 0; bIdx < blocks.length; bIdx++) {
+      const b = blocks[bIdx];
+      const matched = Math.min(b.count, avail[b.type] || 0);
+      avail[b.type] = Math.max(0, (avail[b.type] || 0) - matched);
+      blockStatuses.push({ block: b, done: matched, total: b.count });
+
+      if (!nextSlot && matched < b.count) {
+        nextSlot = {
+          blockIndex: bIdx,
+          block: b,
+          setType: b.type,
+          inBlockNum: matched + 1,
+          inBlockTotal: b.count,
+          overallNum: Math.min(totalPlanned, loggedCount + 1),
+          overallTotal: totalPlanned
+        };
+      }
+    }
+
+    const isComplete = loggedCount >= totalPlanned;
+    if (isComplete) {
+      nextSlot = null;
+    }
+
+    return {
+      hasExplicitPlan: true,
+      totalPlanned,
+      loggedCount,
+      isComplete,
+      nextSlot,
+      blockStatuses
+    };
+  }
+
   function normalizeExerciseEntry(item) {
     if (typeof item === 'string') {
       const clean = normalizeWorkoutName(item);
       if (!clean) return null;
-      return { name: clean, setType: 'normal', repMin: null, repMax: null };
+      return { name: clean, setType: 'normal', repMin: null, repMax: null, sets: [] };
     }
     if (!item || typeof item !== 'object') return null;
     const rawName =
@@ -336,21 +494,25 @@
     if (!clean) return null;
     const setType = ['top', 'backoff', 'normal'].includes(item.setType) ? item.setType : 'normal';
 
-    const parseRepVal = (val) => {
-      if (val === null || val === undefined || val === '') return null;
-      const n = parseInt(val, 10);
-      return Number.isFinite(n) && n >= 1 && n <= 999 ? n : null;
-    };
-
-    let repMin = parseRepVal(item.repMin);
-    let repMax = parseRepVal(item.repMax);
+    let repMin = parseOptionalRepVal(item.repMin);
+    let repMax = parseOptionalRepVal(item.repMax);
     if (repMin !== null && repMax !== null && repMin > repMax) {
       const tmp = repMin;
       repMin = repMax;
       repMax = tmp;
     }
 
-    return { name: clean, setType, repMin, repMax };
+    let normalizedSets = [];
+    if (Array.isArray(item.sets) && item.sets.length > 0) {
+      normalizedSets = item.sets
+        .slice(0, 10)
+        .map((b) => normalizeSetBlock(b, repMin, repMax))
+        .filter(Boolean);
+    }
+
+    const entry = { name: clean, setType, repMin, repMax, sets: normalizedSets };
+    syncExercisePrimaryFields(entry);
+    return entry;
   }
 
   function normalizeExerciseList(list) {
@@ -358,20 +520,50 @@
     const out = [];
     const byKey = new Map();
     for (const item of list) {
+      const isLoggedSet = Boolean(
+        item &&
+          typeof item === 'object' &&
+          typeof item.workout === 'string' &&
+          item.name === undefined &&
+          !Array.isArray(item.sets) &&
+          (item.weight !== undefined || item.reps !== undefined || item.createdAt !== undefined)
+      );
       const entry = normalizeExerciseEntry(item);
       if (!entry) continue;
+      if (isLoggedSet) {
+        entry.sets = [{ type: entry.setType, count: 1, repMin: null, repMax: null }];
+      }
       const key = entry.name.toLowerCase();
       if (!byKey.has(key)) {
         byKey.set(key, entry);
         out.push(entry);
       } else {
         const existing = byKey.get(key);
-        // When deriving from logged day sets, keep Top Set priority if any set was a Top Set
-        if (entry.setType === 'top' && existing.setType !== 'top') {
-          existing.setType = 'top';
+        if (isLoggedSet) {
+          if (!Array.isArray(existing.sets)) existing.sets = [];
+          const lastBlock = existing.sets[existing.sets.length - 1];
+          if (lastBlock && lastBlock.type === entry.setType && lastBlock.count < 20) {
+            lastBlock.count++;
+          } else if (existing.sets.length < 10) {
+            existing.sets.push({ type: entry.setType, count: 1, repMin: null, repMax: null });
+          }
+          syncExercisePrimaryFields(existing);
+        } else {
+          if (
+            (!Array.isArray(existing.sets) || existing.sets.length === 0) &&
+            Array.isArray(entry.sets) &&
+            entry.sets.length > 0
+          ) {
+            existing.sets = entry.sets.map((b) => ({ ...b }));
+            syncExercisePrimaryFields(existing);
+          } else {
+            if (entry.setType === 'top' && existing.setType !== 'top') {
+              existing.setType = 'top';
+            }
+            if (existing.repMin === null && entry.repMin !== null) existing.repMin = entry.repMin;
+            if (existing.repMax === null && entry.repMax !== null) existing.repMax = entry.repMax;
+          }
         }
-        if (existing.repMin === null && entry.repMin !== null) existing.repMin = entry.repMin;
-        if (existing.repMax === null && entry.repMax !== null) existing.repMax = entry.repMax;
       }
     }
     return out;
@@ -394,8 +586,22 @@
     return `≤${max}${suffix}`;
   }
 
+  function formatBlockBadgeText(block) {
+    const meta = SET_TYPE_META[block.type] || SET_TYPE_META.normal;
+    const repText = formatRepRange(block, false);
+    const countPrefix = `${block.count} ${meta.short}`;
+    return repText ? `${countPrefix} · ${repText}` : countPrefix;
+  }
+
   function renderExerciseTargetMetaHtml(entry) {
     if (!entry || typeof entry !== 'object') return '';
+    if (Array.isArray(entry.sets) && entry.sets.length > 0) {
+      const badges = entry.sets.map((b) => {
+        const meta = SET_TYPE_META[b.type] || SET_TYPE_META.normal;
+        return `<span class="mini-badge ${meta.badgeClass}">${escapeHtml(formatBlockBadgeText(b))}</span>`;
+      });
+      return `<span class="tpl-ex-target-meta">${badges.join('<span class="tpl-block-plus">+</span>')}</span>`;
+    }
     const parts = [];
     if (entry.setType && entry.setType !== 'normal') {
       const meta = SET_TYPE_META[entry.setType] || SET_TYPE_META.normal;
@@ -424,13 +630,49 @@
         (ex) => ex && ex.name && ex.name.toLowerCase() === workoutKey
       );
       if (match) {
-        if (match.repMin !== null || match.repMax !== null || match.setType !== 'normal') {
+        if (
+          (Array.isArray(match.sets) && match.sets.length > 0) ||
+          match.repMin !== null ||
+          match.repMax !== null ||
+          match.setType !== 'normal'
+        ) {
           return match;
         }
         if (!fallback) fallback = match;
       }
     }
     return fallback;
+  }
+
+  function findMatchingRepTargetForType(tplCfg, setType, todaySameTypeCount = 0) {
+    if (!tplCfg) return null;
+    if (Array.isArray(tplCfg.sets) && tplCfg.sets.length > 0) {
+      const matchingBlocks = tplCfg.sets.filter((b) => b.type === setType);
+      if (matchingBlocks.length > 0) {
+        let acc = 0;
+        let chosen = matchingBlocks[matchingBlocks.length - 1];
+        for (const b of matchingBlocks) {
+          acc += b.count;
+          if (todaySameTypeCount < acc) {
+            chosen = b;
+            break;
+          }
+        }
+        if (chosen.repMin !== null || chosen.repMax !== null) {
+          return { repMin: chosen.repMin, repMax: chosen.repMax };
+        }
+        const withRange = matchingBlocks.find((b) => b.repMin !== null || b.repMax !== null);
+        if (withRange) return { repMin: withRange.repMin, repMax: withRange.repMax };
+      }
+      return null;
+    }
+    if (
+      (tplCfg.repMin !== null || tplCfg.repMax !== null) &&
+      (tplCfg.setType === setType || tplCfg.setType === 'normal')
+    ) {
+      return { repMin: tplCfg.repMin, repMax: tplCfg.repMax };
+    }
+    return null;
   }
 
   function getColorMeta(colorId) {
@@ -813,20 +1055,17 @@
     const defaultFloor = selectedSetType === 'top' ? 6 : 8;
 
     const tplCfg = findTemplateExerciseConfig(workoutKey);
-    const useTplRange = Boolean(
-      tplCfg &&
-        (tplCfg.repMin !== null || tplCfg.repMax !== null) &&
-        (tplCfg.setType === selectedSetType || tplCfg.setType === 'normal')
-    );
+    const repTarget = findMatchingRepTargetForType(tplCfg, selectedSetType, todaySameType.length);
+    const useTplRange = Boolean(repTarget);
 
     const repCap = useTplRange
-      ? tplCfg.repMax !== null
-        ? tplCfg.repMax
-        : Math.max(defaultCap, tplCfg.repMin + 2)
+      ? repTarget.repMax !== null
+        ? repTarget.repMax
+        : Math.max(defaultCap, repTarget.repMin + 2)
       : defaultCap;
     const repFloor = useTplRange
-      ? tplCfg.repMin !== null
-        ? tplCfg.repMin
+      ? repTarget.repMin !== null
+        ? repTarget.repMin
         : Math.max(defaultFloor, repCap - 2)
       : defaultFloor;
 
@@ -866,7 +1105,7 @@
     const typeShort = (SET_TYPE_META[selectedSetType] || SET_TYPE_META.normal).short;
     const setNum = todaySameType.length + 1;
     const baseLabel = prevSameType.length > 0 ? `${typeShort} #${setNum}` : `Set #${todayExerciseSets.length + 1}`;
-    const rangeTag = useTplRange ? ` · ${formatRepRange(tplCfg, false)}` : '';
+    const rangeTag = useTplRange ? ` · ${formatRepRange(repTarget, false)}` : '';
 
     return {
       weight: targetWeight,
@@ -892,9 +1131,39 @@
     const tplCfg = findTemplateExerciseConfig(key);
     const tplTargetMeta = tplCfg ? renderExerciseTargetMetaHtml(tplCfg) : '';
 
+    let planProgressHtml = '';
+    if (tplCfg) {
+      const prog = getExercisePlanProgress(tplCfg);
+      if (prog && prog.hasExplicitPlan) {
+        if (prog.nextSlot) {
+          const ns = prog.nextSlot;
+          const nsMeta = SET_TYPE_META[ns.setType] || SET_TYPE_META.normal;
+          const nsRepText = formatRepRange(ns.block, true);
+          const blockPos = ns.inBlockTotal > 1 ? ` #${ns.inBlockNum}/${ns.inBlockTotal}` : '';
+          planProgressHtml = `
+            <div class="plan-step-line">
+              <span class="last-session-label">Plan (${prog.loggedCount}/${prog.totalPlanned}):</span>
+              <span>Next</span>
+              <span class="mini-badge ${nsMeta.badgeClass}">${nsMeta.short}${blockPos}</span>
+              ${nsRepText ? `<span class="tpl-rep-pill">${escapeHtml(nsRepText)}</span>` : ''}
+            </div>
+          `;
+        } else {
+          planProgressHtml = `
+            <div class="plan-step-line plan-step-done">
+              ✓ Planned sets complete (${prog.loggedCount}/${prog.totalPlanned})
+            </div>
+          `;
+        }
+      }
+    }
+
     if (matching.length === 0) {
-      if (tplTargetMeta) {
-        lastSessionHint.innerHTML = `<div class="last-session-line"><span class="last-session-label">Template target:</span>${tplTargetMeta}</div>`;
+      if (planProgressHtml || tplTargetMeta) {
+        lastSessionHint.innerHTML = `
+          ${planProgressHtml}
+          ${tplTargetMeta ? `<div class="last-session-line"><span class="last-session-label">Template:</span>${tplTargetMeta}</div>` : ''}
+        `;
         lastSessionHint.classList.remove('hidden');
         return;
       }
@@ -946,6 +1215,7 @@
 
     const labelText = isPrevDay ? `Last (${formatShortDate(targetDate)}):` : 'Earlier today:';
     lastSessionHint.innerHTML = `
+      ${planProgressHtml}
       <div class="last-session-line"><span class="last-session-label">${labelText}</span>${summary}${moreText}</div>
       ${latestRemark ? `<div class="last-session-note">Note: ${escapeHtml(latestRemark)}</div>` : ''}
       ${overloadHtml}
@@ -1333,11 +1603,16 @@
   }
 
   // --- Active Plan / Exercise-Level Follow Logic ---
-  function getLatestSetForWorkout(workoutName) {
+  function getLatestSetForWorkout(workoutName, preferredType = null) {
     const key = workoutName.toLowerCase();
-    return [...sets]
-      .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt))
-      .find((s) => s.workout.toLowerCase() === key);
+    const sorted = [...sets]
+      .filter((s) => s.workout.toLowerCase() === key)
+      .sort((a, b) => new Date(b.createdAt) - new Date(a.createdAt));
+    if (preferredType) {
+      const typed = sorted.find((s) => (s.setType || 'normal') === preferredType);
+      if (typed) return typed;
+    }
+    return sorted[0];
   }
 
   function getLastSessionReference(workoutName) {
@@ -1378,8 +1653,15 @@
     const workoutName = entry.name;
     workoutInput.value = workoutName;
     remarkInput.value = '';
+    syncRemarkChipHighlights(remarkInput, remarkQuickChips);
 
-    const recent = getLatestSetForWorkout(workoutName);
+    const planProg = getExercisePlanProgress(entry);
+    const plannedNextType =
+      planProg && planProg.nextSlot ? planProg.nextSlot.setType : entry.setType || null;
+
+    const recent =
+      (plannedNextType && getLatestSetForWorkout(workoutName, plannedNextType)) ||
+      getLatestSetForWorkout(workoutName);
     if (recent) {
       weightInput.value = formatWeight(recent.weight);
       repsInput.value = String(recent.reps);
@@ -1390,11 +1672,12 @@
       }
     } else {
       weightInput.value = '';
-      repsInput.value = entry.repMin !== null ? String(entry.repMin) : '';
+      const targetBlock = planProg && planProg.nextSlot ? planProg.nextSlot.block : entry;
+      repsInput.value = targetBlock && targetBlock.repMin !== null ? String(targetBlock.repMin) : '';
     }
 
-    // Apply the template's configured set type (Normal / Top Set / Backoff)
-    setFormType(entry.setType || (recent && recent.setType) || 'normal');
+    // Apply the next planned set type (or template default / recent type)
+    setFormType(plannedNextType || (recent && recent.setType) || 'normal');
 
     updateClearWorkoutBtn();
     renderWorkoutSuggestions();
@@ -1475,8 +1758,9 @@
   function getNextUnfinishedExerciseIndex() {
     if (!activePlan) return -1;
     const isDone = (ex) => {
-      const name = ex.name;
-      return getTodaySetCountForWorkout(name) > 0 || activePlan.manualDone.includes(name.toLowerCase());
+      const prog = getExercisePlanProgress(ex);
+      const completedBySets = prog ? prog.isComplete : getTodaySetCountForWorkout(ex.name) > 0;
+      return completedBySets || activePlan.manualDone.includes(ex.name.toLowerCase());
     };
 
     for (let i = activePlan.activeIndex + 1; i < activePlan.exercises.length; i++) {
@@ -1507,9 +1791,10 @@
     activePlanList.innerHTML = activePlan.exercises
       .map((ex, idx) => {
         const exName = ex.name;
-        const todayCount = getTodaySetCountForWorkout(exName);
+        const prog = getExercisePlanProgress(ex);
+        const todayCount = prog ? prog.loggedCount : getTodaySetCountForWorkout(exName);
         const manual = activePlan.manualDone.includes(exName.toLowerCase());
-        const isDone = todayCount > 0 || manual;
+        const isDone = (prog ? prog.isComplete : todayCount > 0) || manual;
         if (isDone) doneCount++;
 
         const isCurrent =
@@ -1523,8 +1808,17 @@
           refText = `Last: ${formatWeight(ref.set.weight)} ${escapeHtml(ref.set.unit || 'kg')} × ${ref.set.reps}${typeTag} (${ref.totalSets} ${ref.totalSets === 1 ? 'set' : 'sets'})`;
         }
 
-        const countLabel =
-          todayCount > 0 ? `${todayCount} ${todayCount === 1 ? 'set' : 'sets'}` : '0 sets';
+        let countLabel;
+        let countClass = '';
+        if (prog && prog.hasExplicitPlan) {
+          countLabel = `${todayCount} / ${prog.totalPlanned}`;
+          if (todayCount >= prog.totalPlanned) countClass = 'has-sets';
+          else if (todayCount > 0) countClass = 'in-progress';
+        } else {
+          countLabel =
+            todayCount > 0 ? `${todayCount} ${todayCount === 1 ? 'set' : 'sets'}` : '0 sets';
+          if (todayCount > 0) countClass = 'has-sets';
+        }
         const targetMetaHtml = renderExerciseTargetMetaHtml(ex);
 
         return `
@@ -1532,11 +1826,12 @@
             <div class="plan-row-left">
               <button type="button" class="plan-check-btn" data-plan-check="${escapeHtml(exName)}" aria-label="Toggle exercise done">${isDone ? '✓' : idx + 1}</button>
               <div class="plan-row-info">
-                <div class="plan-row-workout">${escapeHtml(exName)}${targetMetaHtml}</div>
+                <div class="plan-row-workout">${escapeHtml(exName)}</div>
+                ${targetMetaHtml ? `<div class="plan-row-targets">${targetMetaHtml}</div>` : ''}
                 <div class="plan-row-meta">${refText}</div>
               </div>
             </div>
-            <span class="plan-sets-count ${todayCount > 0 ? 'has-sets' : ''}">${countLabel}</span>
+            <span class="plan-sets-count ${countClass}">${countLabel}</span>
           </div>
         `;
       })
@@ -1580,7 +1875,14 @@
 
   function renderTemplateEditorExercises() {
     const count = pendingTemplateExercises.length;
-    templateExCountLabel.textContent = `${count} ${count === 1 ? 'exercise' : 'exercises'}`;
+    const totalSets = pendingTemplateExercises.reduce(
+      (sum, ex) => sum + getExercisePlannedTotalSets(ex),
+      0
+    );
+    templateExCountLabel.textContent =
+      totalSets > 0
+        ? `${count} ${count === 1 ? 'ex' : 'exs'} · ${totalSets} ${totalSets === 1 ? 'set' : 'sets'}`
+        : `${count} ${count === 1 ? 'exercise' : 'exercises'}`;
 
     renderTemplateExSuggestions();
 
@@ -1591,8 +1893,46 @@
     }
 
     templateEditorList.innerHTML = pendingTemplateExercises
-      .map(
-        (ex, idx) => `
+      .map((ex, idx) => {
+        if (!Array.isArray(ex.sets) || ex.sets.length === 0) {
+          ex.sets = getEditorBlocksForExercise(ex);
+          syncExercisePrimaryFields(ex);
+        }
+        const blocks = ex.sets;
+        const activePresetId = getMatchingPresetId(blocks);
+
+        const blocksHtml = blocks
+          .map((b, bIdx) => {
+            const meta = SET_TYPE_META[b.type] || SET_TYPE_META.normal;
+            return `
+              <div class="tpl-block-row">
+                <button type="button" class="tpl-block-type-btn type-${b.type}" data-tpl-cycle-type="${idx}:${bIdx}" title="Tap to switch Normal / Top / Backoff">${meta.short} ▾</button>
+                <div class="tpl-block-stepper">
+                  <button type="button" class="tpl-block-step-btn" data-tpl-count-delta="${idx}:${bIdx}:-1" ${b.count <= 1 ? 'disabled' : ''} aria-label="Decrease sets">−</button>
+                  <span class="tpl-block-count">${b.count}</span>
+                  <button type="button" class="tpl-block-step-btn" data-tpl-count-delta="${idx}:${bIdx}:1" ${b.count >= 20 ? 'disabled' : ''} aria-label="Increase sets">+</button>
+                </div>
+                <div class="tpl-rep-range">
+                  <input type="number" class="tpl-rep-input" data-tpl-rep-min="${idx}:${bIdx}" inputmode="numeric" min="1" max="999" placeholder="6" value="${b.repMin !== null ? b.repMin : ''}" aria-label="Min target reps" />
+                  <span>–</span>
+                  <input type="number" class="tpl-rep-input" data-tpl-rep-max="${idx}:${bIdx}" inputmode="numeric" min="1" max="999" placeholder="12" value="${b.repMax !== null ? b.repMax : ''}" aria-label="Max target reps" />
+                </div>
+                ${
+                  blocks.length > 1
+                    ? `<button type="button" class="tpl-block-del-btn" data-tpl-remove-block="${idx}:${bIdx}" aria-label="Remove set block">✕</button>`
+                    : ''
+                }
+              </div>
+            `;
+          })
+          .join('');
+
+        const presetsHtml = SET_PLAN_PRESETS.map(
+          (p) =>
+            `<button type="button" class="tpl-preset-pill ${activePresetId === p.id ? 'active' : ''}" data-tpl-preset="${idx}:${p.id}" title="${escapeHtml(p.title)}">${p.label}</button>`
+        ).join('');
+
+        return `
           <div class="tpl-editor-item">
             <div class="tpl-editor-top">
               <div class="tpl-editor-left">
@@ -1605,22 +1945,14 @@
                 <button type="button" class="tpl-ctrl-btn danger" data-tpl-remove="${idx}" aria-label="Remove">✕</button>
               </div>
             </div>
-            <div class="tpl-editor-config">
-              <div class="tpl-type-group" role="group" aria-label="Default set type">
-                <button type="button" class="tpl-type-pill ${ex.setType === 'normal' ? 'active' : ''}" data-tpl-type-idx="${idx}" data-tpl-set-type="normal">Normal</button>
-                <button type="button" class="tpl-type-pill ${ex.setType === 'top' ? 'active' : ''}" data-tpl-type-idx="${idx}" data-tpl-set-type="top">Top</button>
-                <button type="button" class="tpl-type-pill ${ex.setType === 'backoff' ? 'active' : ''}" data-tpl-type-idx="${idx}" data-tpl-set-type="backoff">Backoff</button>
-              </div>
-              <div class="tpl-rep-range">
-                <input type="number" class="tpl-rep-input" data-tpl-rep-min="${idx}" inputmode="numeric" min="1" max="999" placeholder="6" value="${ex.repMin !== null ? ex.repMin : ''}" aria-label="Min target reps" />
-                <span>–</span>
-                <input type="number" class="tpl-rep-input" data-tpl-rep-max="${idx}" inputmode="numeric" min="1" max="999" placeholder="12" value="${ex.repMax !== null ? ex.repMax : ''}" aria-label="Max target reps" />
-                <span>reps</span>
-              </div>
+            <div class="tpl-blocks-list">${blocksHtml}</div>
+            <div class="tpl-editor-footer">
+              <button type="button" class="tpl-add-block-btn" data-tpl-add-block="${idx}" ${blocks.length >= 10 ? 'disabled' : ''}>+ Block</button>
+              <div class="tpl-preset-group" role="group" aria-label="Quick set presets">${presetsHtml}</div>
             </div>
           </div>
-        `
-      )
+        `;
+      })
       .join('');
   }
 
@@ -1635,7 +1967,8 @@
       name: clean,
       setType: 'normal',
       repMin: null,
-      repMax: null
+      repMax: null,
+      sets: [{ type: 'normal', count: 3, repMin: null, repMax: null }]
     });
     templateAddExerciseInput.value = '';
     renderTemplateEditorExercises();
@@ -1706,7 +2039,12 @@
 
     editingTemplateId = tpl.id;
     pendingTemplateDateKey = null;
-    pendingTemplateExercises = tpl.exercises.map((ex) => ({ ...ex }));
+    pendingTemplateExercises = tpl.exercises.map((ex) => {
+      const cloned = cloneExerciseEntry(ex);
+      cloned.sets = getEditorBlocksForExercise(ex);
+      syncExercisePrimaryFields(cloned);
+      return cloned;
+    });
     selectedTemplateColor = getColorMeta(tpl.color).id;
     templateAddExerciseInput.value = '';
 
@@ -1765,13 +2103,13 @@
         const oldName = tpl.name;
         tpl.name = name;
         tpl.color = selectedTemplateColor;
-        tpl.exercises = cleanedExercises.map((ex) => ({ ...ex }));
+        tpl.exercises = cleanedExercises.map(cloneExerciseEntry);
         saveTemplates();
 
         if (activePlan && activePlan.name.toLowerCase() === oldName.toLowerCase()) {
           activePlan.name = name;
           activePlan.color = selectedTemplateColor;
-          activePlan.exercises = cleanedExercises.map((ex) => ({ ...ex }));
+          activePlan.exercises = cleanedExercises.map(cloneExerciseEntry);
           if (activePlan.activeIndex >= activePlan.exercises.length) {
             activePlan.activeIndex = 0;
           }
@@ -1790,7 +2128,7 @@
       if (existing) {
         existing.name = name;
         existing.color = selectedTemplateColor;
-        existing.exercises = cleanedExercises.map((ex) => ({ ...ex }));
+        existing.exercises = cleanedExercises.map(cloneExerciseEntry);
         existing.createdAt = new Date().toISOString();
       } else {
         templates.unshift({
@@ -1798,7 +2136,7 @@
           name,
           color: selectedTemplateColor,
           createdAt: new Date().toISOString(),
-          exercises: cleanedExercises.map((ex) => ({ ...ex }))
+          exercises: cleanedExercises.map(cloneExerciseEntry)
         });
       }
       saveTemplates();
@@ -1819,7 +2157,7 @@
       if (existing) {
         existing.name = name;
         existing.color = selectedTemplateColor;
-        existing.exercises = cleanedExercises.map((ex) => ({ ...ex }));
+        existing.exercises = cleanedExercises.map(cloneExerciseEntry);
         existing.createdAt = new Date().toISOString();
       } else {
         templates.unshift({
@@ -1827,7 +2165,7 @@
           name,
           color: selectedTemplateColor,
           createdAt: new Date().toISOString(),
-          exercises: cleanedExercises.map((ex) => ({ ...ex }))
+          exercises: cleanedExercises.map(cloneExerciseEntry)
         });
       }
       saveTemplates();
@@ -1862,9 +2200,11 @@
       '- `color`：選填，僅限 "amber", "blue", "green", "rose", "purple", "teal", "silver"',
       '- `exercises`：動作陣列（必填，同一課表內動作名稱不可重複），每項必須是物件：',
       '  - `name`：動作名稱（必填字串）',
-      '  - `setType`：僅限 "top"、"backoff" 或 "normal"',
-      '  - `repMin`：目標最低次數（正整數，或 null）',
-      '  - `repMax`：目標最高次數（正整數且 >= repMin，或 null）',
+      '  - `sets`：組數規劃陣列（支援混合組別，例如 2 Top + 1 Backoff、1 Top + 1 Backoff、3 Normal），每個區塊包含：',
+      '    - `type`：僅限 "top"、"backoff" 或 "normal"',
+      '    - `count`：組數（1–20 的正整數）',
+      '    - `repMin`：目標最低次數（正整數，或 null）',
+      '    - `repMax`：目標最高次數（正整數且 >= repMin，或 null）',
       '',
       '輸出範例：',
       '```json',
@@ -1872,10 +2212,26 @@
       '  "name": "Push 1",',
       '  "color": "amber",',
       '  "exercises": [',
-      '    { "name": "Chest Press", "setType": "top", "repMin": 6, "repMax": 10 },',
-      '    { "name": "Incline Chest Press", "setType": "top", "repMin": 6, "repMax": 10 },',
-      '    { "name": "Cable Fly", "setType": "normal", "repMin": 12, "repMax": 15 },',
-      '    { "name": "Triceps Pushdown", "setType": "normal", "repMin": 10, "repMax": 12 }',
+      '    {',
+      '      "name": "Chest Press",',
+      '      "sets": [',
+      '        { "type": "top", "count": 2, "repMin": 6, "repMax": 8 },',
+      '        { "type": "backoff", "count": 1, "repMin": 10, "repMax": 12 }',
+      '      ]',
+      '    },',
+      '    {',
+      '      "name": "Incline Chest Press",',
+      '      "sets": [',
+      '        { "type": "top", "count": 1, "repMin": 6, "repMax": 10 },',
+      '        { "type": "backoff", "count": 1, "repMin": 10, "repMax": 12 }',
+      '      ]',
+      '    },',
+      '    {',
+      '      "name": "Cable Fly",',
+      '      "sets": [',
+      '        { "type": "normal", "count": 3, "repMin": 12, "repMax": 15 }',
+      '      ]',
+      '    }',
       '  ]',
       '}',
       '```'
@@ -1993,53 +2349,132 @@
         }
         seenExKeys.add(exKey);
 
+        const parseStrictRep = (fieldName, val, scopeLabel) => {
+          if (val === undefined || val === null) return { ok: true, value: null };
+          if (typeof val !== 'number' || !Number.isInteger(val) || val < 1 || val > 999) {
+            return {
+              ok: false,
+              error: `${scopeLabel}: "${fieldName}" must be an integer between 1 and 999 (or null).`
+            };
+          }
+          return { ok: true, value: val };
+        };
+
+        const exScope = `${exPrefix} ("${exName}")`;
+        const minRes = parseStrictRep('repMin', ex.repMin, exScope);
+        if (!minRes.ok) return minRes;
+        const maxRes = parseStrictRep('repMax', ex.repMax, exScope);
+        if (!maxRes.ok) return maxRes;
+
+        if (minRes.value !== null && maxRes.value !== null && minRes.value > maxRes.value) {
+          return {
+            ok: false,
+            error: `${exScope}: "repMin" (${minRes.value}) cannot be greater than "repMax" (${maxRes.value}).`
+          };
+        }
+
         let setType = 'normal';
         if (ex.setType !== undefined && ex.setType !== null && ex.setType !== '') {
           if (typeof ex.setType !== 'string') {
             return {
               ok: false,
-              error: `${exPrefix} ("${exName}"): "setType" must be "normal", "top", or "backoff".`
+              error: `${exScope}: "setType" must be "normal", "top", or "backoff".`
             };
           }
           const stLower = ex.setType.trim().toLowerCase();
           if (!['normal', 'top', 'backoff'].includes(stLower)) {
             return {
               ok: false,
-              error: `${exPrefix} ("${exName}"): invalid "setType" "${ex.setType}". Must be "normal", "top", or "backoff".`
+              error: `${exScope}: invalid "setType" "${ex.setType}". Must be "normal", "top", or "backoff".`
             };
           }
           setType = stLower;
         }
 
-        const parseStrictRep = (fieldName, val) => {
-          if (val === undefined || val === null) return { ok: true, value: null };
-          if (typeof val !== 'number' || !Number.isInteger(val) || val < 1 || val > 999) {
+        let validatedSets = [];
+        if (ex.sets !== undefined && ex.sets !== null) {
+          if (!Array.isArray(ex.sets) || ex.sets.length === 0) {
             return {
               ok: false,
-              error: `${exPrefix} ("${exName}"): "${fieldName}" must be an integer between 1 and 999 (or null).`
+              error: `${exScope}: "sets" must be a non-empty array of set blocks (e.g. [{ "type": "top", "count": 2, "repMin": 6, "repMax": 8 }]).`
             };
           }
-          return { ok: true, value: val };
-        };
-
-        const minRes = parseStrictRep('repMin', ex.repMin);
-        if (!minRes.ok) return minRes;
-        const maxRes = parseStrictRep('repMax', ex.repMax);
-        if (!maxRes.ok) return maxRes;
-
-        if (minRes.value !== null && maxRes.value !== null && minRes.value > maxRes.value) {
-          return {
-            ok: false,
-            error: `${exPrefix} ("${exName}"): "repMin" (${minRes.value}) cannot be greater than "repMax" (${maxRes.value}).`
-          };
+          if (ex.sets.length > 10) {
+            return {
+              ok: false,
+              error: `${exScope}: "sets" can have at most 10 blocks.`
+            };
+          }
+          for (let bIdx = 0; bIdx < ex.sets.length; bIdx++) {
+            const blk = ex.sets[bIdx];
+            const blkScope = `${exScope}, Set Block #${bIdx + 1}`;
+            if (!blk || typeof blk !== 'object' || Array.isArray(blk)) {
+              return {
+                ok: false,
+                error: `${blkScope}: must be an object like { "type": "top", "count": 2, "repMin": 6, "repMax": 8 }.`
+              };
+            }
+            const rawType = blk.type !== undefined ? blk.type : blk.setType;
+            if (typeof rawType !== 'string' || !rawType.trim()) {
+              return {
+                ok: false,
+                error: `${blkScope}: missing "type" ("normal", "top", or "backoff").`
+              };
+            }
+            const blkType = rawType.trim().toLowerCase();
+            if (!['normal', 'top', 'backoff'].includes(blkType)) {
+              return {
+                ok: false,
+                error: `${blkScope}: invalid "type" "${rawType}". Must be "normal", "top", or "backoff".`
+              };
+            }
+            if (
+              typeof blk.count !== 'number' ||
+              !Number.isInteger(blk.count) ||
+              blk.count < 1 ||
+              blk.count > 20
+            ) {
+              return {
+                ok: false,
+                error: `${blkScope}: "count" must be an integer between 1 and 20.`
+              };
+            }
+            const bMinRes = parseStrictRep(
+              'repMin',
+              blk.repMin !== undefined ? blk.repMin : minRes.value,
+              blkScope
+            );
+            if (!bMinRes.ok) return bMinRes;
+            const bMaxRes = parseStrictRep(
+              'repMax',
+              blk.repMax !== undefined ? blk.repMax : maxRes.value,
+              blkScope
+            );
+            if (!bMaxRes.ok) return bMaxRes;
+            if (bMinRes.value !== null && bMaxRes.value !== null && bMinRes.value > bMaxRes.value) {
+              return {
+                ok: false,
+                error: `${blkScope}: "repMin" (${bMinRes.value}) cannot be greater than "repMax" (${bMaxRes.value}).`
+              };
+            }
+            validatedSets.push({
+              type: blkType,
+              count: blk.count,
+              repMin: bMinRes.value,
+              repMax: bMaxRes.value
+            });
+          }
         }
 
-        validatedExercises.push({
+        const validatedEx = {
           name: exName,
           setType,
           repMin: minRes.value,
-          repMax: maxRes.value
-        });
+          repMax: maxRes.value,
+          sets: validatedSets
+        };
+        syncExercisePrimaryFields(validatedEx);
+        validatedExercises.push(validatedEx);
       }
 
       validated.push({
@@ -2068,7 +2503,11 @@
       importTemplateError.classList.add('hidden');
       importTemplateError.textContent = '';
       const summary = res.templates
-        .map((t) => `"${t.name}" (${t.exercises.length} ${t.exercises.length === 1 ? 'ex' : 'exs'})`)
+        .map((t) => {
+          const totalSets = getTemplateTotalPlannedSets(t);
+          const setPart = totalSets > 0 ? ` · ${totalSets} sets` : '';
+          return `"${t.name}" (${t.exercises.length} ${t.exercises.length === 1 ? 'ex' : 'exs'}${setPart})`;
+        })
         .join(', ');
       importTemplatePreview.textContent = `✓ Valid JSON · Ready to import ${res.templates.length} ${res.templates.length === 1 ? 'template' : 'templates'}: ${summary}`;
       importTemplatePreview.classList.remove('hidden');
@@ -2120,14 +2559,14 @@
       if (existing && overwrite) {
         existing.name = incoming.name;
         if (incoming.color) existing.color = incoming.color;
-        existing.exercises = incoming.exercises.map((ex) => ({ ...ex }));
+        existing.exercises = incoming.exercises.map(cloneExerciseEntry);
         existing.createdAt = new Date().toISOString();
         updatedCount++;
 
         if (activePlan && activePlan.name.toLowerCase() === existing.name.toLowerCase()) {
           activePlan.name = existing.name;
           activePlan.color = existing.color;
-          activePlan.exercises = existing.exercises.map((ex) => ({ ...ex }));
+          activePlan.exercises = existing.exercises.map(cloneExerciseEntry);
           if (activePlan.activeIndex >= activePlan.exercises.length) {
             activePlan.activeIndex = 0;
           }
@@ -2147,7 +2586,7 @@
           name: finalName,
           color: incoming.color || getNextAutoColorId(),
           createdAt: new Date().toISOString(),
-          exercises: incoming.exercises.map((ex) => ({ ...ex }))
+          exercises: incoming.exercises.map(cloneExerciseEntry)
         });
         createdCount++;
       }
@@ -2169,12 +2608,25 @@
     const cleanPayload = {
       name: tpl.name,
       color: tpl.color,
-      exercises: tpl.exercises.map((ex) => ({
-        name: ex.name,
-        setType: ex.setType || 'normal',
-        repMin: ex.repMin !== undefined ? ex.repMin : null,
-        repMax: ex.repMax !== undefined ? ex.repMax : null
-      }))
+      exercises: tpl.exercises.map((ex) => {
+        if (Array.isArray(ex.sets) && ex.sets.length > 0) {
+          return {
+            name: ex.name,
+            sets: ex.sets.map((b) => ({
+              type: b.type || 'normal',
+              count: b.count || 1,
+              repMin: b.repMin !== undefined ? b.repMin : null,
+              repMax: b.repMax !== undefined ? b.repMax : null
+            }))
+          };
+        }
+        return {
+          name: ex.name,
+          setType: ex.setType || 'normal',
+          repMin: ex.repMin !== undefined ? ex.repMin : null,
+          repMax: ex.repMax !== undefined ? ex.repMax : null
+        };
+      })
     };
     const ok = await copyTextToClipboard(JSON.stringify(cleanPayload, null, 2));
     showToast(ok ? `Copied "${tpl.name}" JSON` : 'Copy failed');
@@ -2439,7 +2891,10 @@
             const targetMetaHtml = renderExerciseTargetMetaHtml(ex);
             return `
               <div class="template-ex-line">
-                <span>${idx + 1}. ${escapeHtml(ex.name)}${targetMetaHtml}</span>
+                <div class="template-ex-main">
+                  <span class="template-ex-name">${idx + 1}. ${escapeHtml(ex.name)}</span>
+                  ${targetMetaHtml}
+                </div>
                 <span class="template-ex-sets">Last: ${rightText}</span>
               </div>
             `;
@@ -2447,6 +2902,11 @@
           .join('');
 
         const colorStyle = getColorStyleVars(tpl.color);
+        const totalPlannedSets = getTemplateTotalPlannedSets(tpl);
+        const metaSetPart =
+          totalPlannedSets > 0
+            ? ` · ${totalPlannedSets} ${totalPlannedSets === 1 ? 'set' : 'sets'}`
+            : '';
         return `
           <article class="template-card" style="${colorStyle}" data-template-id="${escapeHtml(tpl.id)}">
             <div class="template-card-top">
@@ -2455,7 +2915,7 @@
                   <button type="button" class="template-color-dot" data-cycle-color="${escapeHtml(tpl.id)}" title="Tap to change color" aria-label="Change template color"></button>
                   <h3 class="template-card-name">${escapeHtml(tpl.name)}</h3>
                 </div>
-                <div class="template-card-meta">${tpl.exercises.length} ${tpl.exercises.length === 1 ? 'exercise' : 'exercises'}</div>
+                <div class="template-card-meta">${tpl.exercises.length} ${tpl.exercises.length === 1 ? 'exercise' : 'exercises'}${metaSetPart}</div>
               </div>
               <button type="button" class="template-follow-btn" data-follow-template="${escapeHtml(tpl.id)}">Follow</button>
             </div>
@@ -4317,6 +4777,7 @@
       return;
     }
 
+    const loggedType = selectedSetType;
     const newSet = {
       id: generateId(),
       date: getTodayKey(),
@@ -4324,7 +4785,7 @@
       workout,
       weight,
       unit: settings.unit,
-      setType: selectedSetType,
+      setType: loggedType,
       reps,
       restTime: selectedRestTime,
       remark
@@ -4333,7 +4794,8 @@
     sets.push(newSet);
     saveSets();
 
-    // Sync active exercise highlight if following a workout routine
+    // Sync active exercise highlight & auto-advance set type (e.g. 2 Top -> Backoff)
+    let nextSetNotice = '';
     if (activePlan) {
       const matchIdx = activePlan.exercises.findIndex(
         (ex) => ex.name.toLowerCase() === workout.toLowerCase()
@@ -4341,6 +4803,20 @@
       if (matchIdx !== -1) {
         activePlan.activeIndex = matchIdx;
         saveActivePlan();
+
+        const matchedEx = activePlan.exercises[matchIdx];
+        const prog = getExercisePlanProgress(matchedEx);
+        if (prog && prog.hasExplicitPlan) {
+          if (prog.nextSlot) {
+            if (prog.nextSlot.setType !== selectedSetType) {
+              setFormType(prog.nextSlot.setType);
+              const nextMeta = SET_TYPE_META[prog.nextSlot.setType] || SET_TYPE_META.normal;
+              nextSetNotice = ` · Next: ${nextMeta.label}`;
+            }
+          } else if (prog.loggedCount === prog.totalPlanned) {
+            nextSetNotice = ` · Done (${prog.loggedCount}/${prog.totalPlanned})`;
+          }
+        }
       }
     }
 
@@ -4350,8 +4826,8 @@
     updateHeader();
     renderLogView();
 
-    const typeLabel = SET_TYPE_META[selectedSetType].label;
-    showToast(`${typeLabel} logged · ${formatWeight(weight)}${settings.unit} × ${reps}`);
+    const typeLabel = SET_TYPE_META[loggedType].label;
+    showToast(`${typeLabel} logged · ${formatWeight(weight)}${settings.unit} × ${reps}${nextSetNotice}`);
   }
 
   function openEditModal(setId) {
@@ -5249,21 +5725,100 @@
       addExerciseToPendingTemplate(chip.dataset.tplSuggest);
     });
     templateEditorList.addEventListener('click', (e) => {
-      const typeBtn = e.target.closest('[data-tpl-set-type]');
-      if (typeBtn) {
-        const idx = parseInt(typeBtn.dataset.tplTypeIdx, 10);
-        const setType = typeBtn.dataset.tplSetType;
-        if (pendingTemplateExercises[idx] && ['normal', 'top', 'backoff'].includes(setType)) {
-          pendingTemplateExercises[idx].setType = setType;
-          const group = typeBtn.closest('.tpl-type-group');
-          if (group) {
-            group.querySelectorAll('.tpl-type-pill').forEach((btn) => {
-              btn.classList.toggle('active', btn === typeBtn);
-            });
+      const cycleBtn = e.target.closest('[data-tpl-cycle-type]');
+      if (cycleBtn) {
+        const [idxStr, bIdxStr] = cycleBtn.dataset.tplCycleType.split(':');
+        const idx = parseInt(idxStr, 10);
+        const bIdx = parseInt(bIdxStr, 10);
+        const ex = pendingTemplateExercises[idx];
+        if (ex && Array.isArray(ex.sets) && ex.sets[bIdx]) {
+          const cur = ex.sets[bIdx].type || 'normal';
+          const next = SET_TYPE_ORDER[(SET_TYPE_ORDER.indexOf(cur) + 1) % SET_TYPE_ORDER.length];
+          ex.sets[bIdx].type = next;
+          syncExercisePrimaryFields(ex);
+          renderTemplateEditorExercises();
+        }
+        return;
+      }
+
+      const deltaBtn = e.target.closest('[data-tpl-count-delta]');
+      if (deltaBtn) {
+        const [idxStr, bIdxStr, deltaStr] = deltaBtn.dataset.tplCountDelta.split(':');
+        const idx = parseInt(idxStr, 10);
+        const bIdx = parseInt(bIdxStr, 10);
+        const delta = parseInt(deltaStr, 10);
+        const ex = pendingTemplateExercises[idx];
+        if (ex && Array.isArray(ex.sets) && ex.sets[bIdx] && Number.isFinite(delta)) {
+          ex.sets[bIdx].count = Math.min(20, Math.max(1, (ex.sets[bIdx].count || 1) + delta));
+          syncExercisePrimaryFields(ex);
+          renderTemplateEditorExercises();
+        }
+        return;
+      }
+
+      const removeBlockBtn = e.target.closest('[data-tpl-remove-block]');
+      if (removeBlockBtn) {
+        const [idxStr, bIdxStr] = removeBlockBtn.dataset.tplRemoveBlock.split(':');
+        const idx = parseInt(idxStr, 10);
+        const bIdx = parseInt(bIdxStr, 10);
+        const ex = pendingTemplateExercises[idx];
+        if (ex && Array.isArray(ex.sets) && ex.sets.length > 1 && ex.sets[bIdx]) {
+          ex.sets.splice(bIdx, 1);
+          syncExercisePrimaryFields(ex);
+          renderTemplateEditorExercises();
+        }
+        return;
+      }
+
+      const addBlockBtn = e.target.closest('[data-tpl-add-block]');
+      if (addBlockBtn) {
+        const idx = parseInt(addBlockBtn.dataset.tplAddBlock, 10);
+        const ex = pendingTemplateExercises[idx];
+        if (ex) {
+          if (!Array.isArray(ex.sets) || ex.sets.length === 0) {
+            ex.sets = getEditorBlocksForExercise(ex);
+          }
+          if (ex.sets.length < 10) {
+            const lastType = ex.sets[ex.sets.length - 1].type;
+            const nextType = lastType === 'top' ? 'backoff' : 'normal';
+            ex.sets.push({ type: nextType, count: 1, repMin: null, repMax: null });
+            syncExercisePrimaryFields(ex);
+            renderTemplateEditorExercises();
           }
         }
         return;
       }
+
+      const presetBtn = e.target.closest('[data-tpl-preset]');
+      if (presetBtn) {
+        const [idxStr, presetId] = presetBtn.dataset.tplPreset.split(':');
+        const idx = parseInt(idxStr, 10);
+        const ex = pendingTemplateExercises[idx];
+        const preset = SET_PLAN_PRESETS.find((p) => p.id === presetId);
+        if (ex && preset) {
+          const existingByType = new Map();
+          if (Array.isArray(ex.sets)) {
+            for (const b of ex.sets) {
+              if (!existingByType.has(b.type) && (b.repMin !== null || b.repMax !== null)) {
+                existingByType.set(b.type, { repMin: b.repMin, repMax: b.repMax });
+              }
+            }
+          }
+          ex.sets = preset.blocks.map((pb) => {
+            const savedRange = existingByType.get(pb.type);
+            return {
+              type: pb.type,
+              count: pb.count,
+              repMin: savedRange ? savedRange.repMin : null,
+              repMax: savedRange ? savedRange.repMax : null
+            };
+          });
+          syncExercisePrimaryFields(ex);
+          renderTemplateEditorExercises();
+        }
+        return;
+      }
+
       const upBtn = e.target.closest('[data-tpl-move-up]');
       if (upBtn) {
         const idx = parseInt(upBtn.dataset.tplMoveUp, 10);
@@ -5296,21 +5851,25 @@
     templateEditorList.addEventListener('input', (e) => {
       const minInput = e.target.closest('[data-tpl-rep-min]');
       if (minInput) {
-        const idx = parseInt(minInput.dataset.tplRepMin, 10);
-        if (pendingTemplateExercises[idx]) {
-          const val = parseInt(minInput.value, 10);
-          pendingTemplateExercises[idx].repMin =
-            Number.isFinite(val) && val >= 1 && val <= 999 ? val : null;
+        const [idxStr, bIdxStr] = minInput.dataset.tplRepMin.split(':');
+        const idx = parseInt(idxStr, 10);
+        const bIdx = parseInt(bIdxStr, 10);
+        const ex = pendingTemplateExercises[idx];
+        if (ex && Array.isArray(ex.sets) && ex.sets[bIdx]) {
+          ex.sets[bIdx].repMin = parseOptionalRepVal(minInput.value);
+          syncExercisePrimaryFields(ex);
         }
         return;
       }
       const maxInput = e.target.closest('[data-tpl-rep-max]');
       if (maxInput) {
-        const idx = parseInt(maxInput.dataset.tplRepMax, 10);
-        if (pendingTemplateExercises[idx]) {
-          const val = parseInt(maxInput.value, 10);
-          pendingTemplateExercises[idx].repMax =
-            Number.isFinite(val) && val >= 1 && val <= 999 ? val : null;
+        const [idxStr, bIdxStr] = maxInput.dataset.tplRepMax.split(':');
+        const idx = parseInt(idxStr, 10);
+        const bIdx = parseInt(bIdxStr, 10);
+        const ex = pendingTemplateExercises[idx];
+        if (ex && Array.isArray(ex.sets) && ex.sets[bIdx]) {
+          ex.sets[bIdx].repMax = parseOptionalRepVal(maxInput.value);
+          syncExercisePrimaryFields(ex);
         }
       }
     });

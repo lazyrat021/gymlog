@@ -977,6 +977,18 @@ body {
   text-overflow: ellipsis;
 }
 
+.plan-row-targets {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin: 1px 0;
+}
+
+.plan-row-targets .tpl-ex-target-meta {
+  margin-left: 0;
+}
+
 .form-plan-banner {
   display: flex;
   align-items: center;
@@ -1102,17 +1114,35 @@ body {
 
 .template-ex-line {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 8px;
   font-size: 13px;
   color: #e4e4e7;
 }
 
+.template-ex-main {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+
+.template-ex-name {
+  font-weight: 500;
+  color: #e4e4e7;
+}
+
+.template-ex-main .tpl-ex-target-meta {
+  margin-left: 0;
+}
+
 .template-ex-sets {
   font-size: 12px;
   color: var(--text-muted);
   flex-shrink: 0;
+  padding-top: 1px;
 }
 
 .template-card-actions {
@@ -1170,6 +1200,12 @@ body {
   white-space: nowrap;
 }
 
+.plan-sets-count.in-progress {
+  color: var(--top-color);
+  border-color: var(--top-border);
+  background: var(--top-bg);
+}
+
 .plan-sets-count.has-sets {
   color: #4ade80;
   border-color: rgba(74, 222, 128, 0.35);
@@ -1207,7 +1243,7 @@ body {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  max-height: 260px;
+  max-height: 320px;
   overflow-y: auto;
 }
 
@@ -1319,8 +1355,205 @@ body {
 .tpl-ex-target-meta {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  flex-wrap: wrap;
+  gap: 4px;
   margin-left: 6px;
+}
+
+.tpl-block-plus {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.plan-step-line {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  font-size: 12px;
+  color: var(--text);
+  padding-bottom: 5px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.plan-step-line.plan-step-done {
+  color: #4ade80;
+  font-weight: 600;
+}
+
+/* Multi-Block Template Editor */
+.tpl-blocks-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 7px;
+  border-top: 1px solid rgba(255, 255, 255, 0.06);
+}
+
+.tpl-block-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.tpl-block-type-btn {
+  appearance: none;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-size: 11px;
+  font-weight: 700;
+  padding: 5px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+  min-width: 72px;
+  text-align: center;
+  white-space: nowrap;
+}
+
+.tpl-block-type-btn.type-normal {
+  background: var(--normal-bg);
+  border-color: var(--normal-border);
+  color: #ffffff;
+}
+
+.tpl-block-type-btn.type-top {
+  background: var(--top-bg);
+  border-color: var(--top-border);
+  color: var(--top-color);
+}
+
+.tpl-block-type-btn.type-backoff {
+  background: var(--backoff-bg);
+  border-color: var(--backoff-border);
+  color: var(--backoff-color);
+}
+
+.tpl-block-stepper {
+  display: inline-flex;
+  align-items: center;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.tpl-block-step-btn {
+  appearance: none;
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  width: 26px;
+  height: 28px;
+  font-size: 15px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.tpl-block-step-btn:active {
+  background: var(--surface-pressed);
+  color: var(--text);
+}
+
+.tpl-block-step-btn:disabled {
+  opacity: 0.25;
+  cursor: default;
+}
+
+.tpl-block-count {
+  min-width: 22px;
+  text-align: center;
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.tpl-block-del-btn {
+  appearance: none;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--danger);
+  width: 24px;
+  height: 24px;
+  border-radius: 6px;
+  font-size: 11px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  margin-left: auto;
+}
+
+.tpl-block-del-btn:active {
+  background: var(--surface-pressed);
+}
+
+.tpl-editor-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.tpl-add-block-btn {
+  appearance: none;
+  border: 1px dashed var(--border-strong);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 700;
+  padding: 4px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.tpl-add-block-btn:active {
+  background: var(--surface-pressed);
+  color: var(--text);
+}
+
+.tpl-add-block-btn:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+.tpl-preset-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+
+.tpl-preset-pill {
+  appearance: none;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text-muted);
+  font-size: 10px;
+  font-weight: 700;
+  padding: 3px 7px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.tpl-preset-pill:active {
+  background: var(--surface-pressed);
+}
+
+.tpl-preset-pill.active {
+  background: rgba(255, 255, 255, 0.14);
+  border-color: rgba(255, 255, 255, 0.42);
+  color: #ffffff;
 }
 
 .mini-badge {
