@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = 'v2.15';
+  const APP_VERSION = 'v2.16';
   const STORAGE_KEY = 'ironlog_sets_v1';
   const SETTINGS_KEY = 'ironlog_settings_v1';
   const TEMPLATES_KEY = 'ironlog_templates_v1';
@@ -124,6 +124,7 @@
 
   const templatesList = document.getElementById('templates-list');
   const templatesSummaryMeta = document.getElementById('templates-summary-meta');
+  const importTemplateBtn = document.getElementById('import-template-btn');
   const newTemplateBtn = document.getElementById('new-template-btn');
 
   const reviewScopeControl = document.getElementById('review-scope-control');
@@ -171,6 +172,17 @@
   const saveToTemplatesRow = document.getElementById('save-to-templates-row');
   const saveToTemplatesCheckbox = document.getElementById('save-to-templates-checkbox');
   const saveTemplateSubmitBtn = document.getElementById('save-template-submit-btn');
+
+  const importTemplateModal = document.getElementById('import-template-modal');
+  const importTemplateCloseBtn = document.getElementById('import-template-close-btn');
+  const importTemplateForm = document.getElementById('import-template-form');
+  const copyTplGeminiPromptBtn = document.getElementById('copy-tpl-gemini-prompt-btn');
+  const importTemplateFileInput = document.getElementById('import-template-file-input');
+  const importTemplateTextarea = document.getElementById('import-template-textarea');
+  const importTemplatePreview = document.getElementById('import-template-preview');
+  const importTemplateError = document.getElementById('import-template-error');
+  const importTemplateOverwriteCheckbox = document.getElementById('import-template-overwrite-checkbox');
+  const importTemplateSubmitBtn = document.getElementById('import-template-submit-btn');
 
   const historySearch = document.getElementById('history-search');
   const historyTypeFilters = document.getElementById('history-type-filters');
@@ -1836,6 +1848,338 @@
     );
   }
 
+  // --- Import Template (JSON) & Gemini Format Prompt ---
+  const ALLOWED_TEMPLATE_COLORS = TEMPLATE_COLORS.map((c) => c.id);
+
+  function buildTemplateGeminiPrompt() {
+    return [
+      '請把以下訓練課表（或幫我加入／修改動作後的完整課表）輸出成 IronLog App 專用的純 JSON 格式。',
+      '請只輸出 JSON 程式碼區塊，不要加任何註解（//）或尾隨逗號（trailing comma）。',
+      '',
+      '格式規則：',
+      '- 單一課表用 `{ ... }`，若一次輸出多個課表請用陣列 `[ { ... }, { ... } ]`',
+      '- `name`：課表名稱（必填字串，例如 "Push 1"）',
+      '- `color`：選填，僅限 "amber", "blue", "green", "rose", "purple", "teal", "silver"',
+      '- `exercises`：動作陣列（必填，同一課表內動作名稱不可重複），每項必須是物件：',
+      '  - `name`：動作名稱（必填字串）',
+      '  - `setType`：僅限 "top"、"backoff" 或 "normal"',
+      '  - `repMin`：目標最低次數（正整數，或 null）',
+      '  - `repMax`：目標最高次數（正整數且 >= repMin，或 null）',
+      '',
+      '輸出範例：',
+      '```json',
+      '{',
+      '  "name": "Push 1",',
+      '  "color": "amber",',
+      '  "exercises": [',
+      '    { "name": "Chest Press", "setType": "top", "repMin": 6, "repMax": 10 },',
+      '    { "name": "Incline Chest Press", "setType": "top", "repMin": 6, "repMax": 10 },',
+      '    { "name": "Cable Fly", "setType": "normal", "repMin": 12, "repMax": 15 },',
+      '    { "name": "Triceps Pushdown", "setType": "normal", "repMin": 10, "repMax": 12 }',
+      '  ]',
+      '}',
+      '```'
+    ].join('\n');
+  }
+
+  function validateAndParseTemplateJson(rawText) {
+    const trimmed = String(rawText || '').trim();
+    if (!trimmed) {
+      return { ok: false, error: 'Please paste template JSON first.' };
+    }
+
+    // Allow JSON wrapped in ```json ... ``` code fences copied straight from Gemini
+    let jsonText = trimmed;
+    const fenceMatch = jsonText.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+    if (fenceMatch) {
+      jsonText = fenceMatch[1].trim();
+    }
+
+    let parsed;
+    try {
+      parsed = JSON.parse(jsonText);
+    } catch (err) {
+      return {
+        ok: false,
+        error: `Invalid JSON syntax: ${err && err.message ? err.message : 'Unable to parse JSON'}`
+      };
+    }
+
+    if (!parsed || typeof parsed !== 'object') {
+      return {
+        ok: false,
+        error: 'Invalid format: JSON must be a template object with "name" and "exercises", or an array of templates.'
+      };
+    }
+
+    let rawList;
+    if (Array.isArray(parsed)) {
+      if (parsed.length === 0) {
+        return { ok: false, error: 'Invalid format: template array cannot be empty.' };
+      }
+      rawList = parsed;
+    } else if (Object.prototype.hasOwnProperty.call(parsed, 'templates')) {
+      if (!Array.isArray(parsed.templates) || parsed.templates.length === 0) {
+        return { ok: false, error: 'Invalid format: "templates" must be a non-empty array.' };
+      }
+      rawList = parsed.templates;
+    } else {
+      rawList = [parsed];
+    }
+
+    const validated = [];
+    for (let i = 0; i < rawList.length; i++) {
+      const t = rawList[i];
+      const tPrefix = rawList.length > 1 ? `Template #${i + 1}` : 'Template';
+
+      if (!t || typeof t !== 'object' || Array.isArray(t)) {
+        return { ok: false, error: `${tPrefix}: must be a JSON object with "name" and "exercises".` };
+      }
+
+      if (typeof t.name !== 'string' || !normalizeWorkoutName(t.name)) {
+        return { ok: false, error: `${tPrefix}: missing valid "name" string.` };
+      }
+      const cleanName = normalizeWorkoutName(t.name);
+
+      let resolvedColor = null;
+      if (t.color !== undefined && t.color !== null && t.color !== '') {
+        if (typeof t.color !== 'string') {
+          return {
+            ok: false,
+            error: `Template "${cleanName}": "color" must be a string (${ALLOWED_TEMPLATE_COLORS.join(', ')}).`
+          };
+        }
+        const cLower = t.color.trim().toLowerCase();
+        if (!ALLOWED_TEMPLATE_COLORS.includes(cLower)) {
+          return {
+            ok: false,
+            error: `Template "${cleanName}": invalid "color" "${t.color}". Allowed: ${ALLOWED_TEMPLATE_COLORS.join(', ')}.`
+          };
+        }
+        resolvedColor = cLower;
+      }
+
+      if (!Array.isArray(t.exercises) || t.exercises.length === 0) {
+        return {
+          ok: false,
+          error: `Template "${cleanName}": "exercises" must be a non-empty array.`
+        };
+      }
+
+      const validatedExercises = [];
+      const seenExKeys = new Set();
+
+      for (let j = 0; j < t.exercises.length; j++) {
+        const ex = t.exercises[j];
+        const exPrefix = `Template "${cleanName}", Exercise #${j + 1}`;
+
+        if (!ex || typeof ex !== 'object' || Array.isArray(ex)) {
+          return {
+            ok: false,
+            error: `${exPrefix}: must be an object like { "name": "Chest Press", "setType": "top", "repMin": 6, "repMax": 10 }.`
+          };
+        }
+
+        if (typeof ex.name !== 'string' || !normalizeWorkoutName(ex.name)) {
+          return { ok: false, error: `${exPrefix}: missing valid "name" string.` };
+        }
+        const exName = normalizeWorkoutName(ex.name);
+        const exKey = exName.toLowerCase();
+        if (seenExKeys.has(exKey)) {
+          return {
+            ok: false,
+            error: `Template "${cleanName}": duplicate exercise "${exName}". Each exercise name should appear once per template.`
+          };
+        }
+        seenExKeys.add(exKey);
+
+        let setType = 'normal';
+        if (ex.setType !== undefined && ex.setType !== null && ex.setType !== '') {
+          if (typeof ex.setType !== 'string') {
+            return {
+              ok: false,
+              error: `${exPrefix} ("${exName}"): "setType" must be "normal", "top", or "backoff".`
+            };
+          }
+          const stLower = ex.setType.trim().toLowerCase();
+          if (!['normal', 'top', 'backoff'].includes(stLower)) {
+            return {
+              ok: false,
+              error: `${exPrefix} ("${exName}"): invalid "setType" "${ex.setType}". Must be "normal", "top", or "backoff".`
+            };
+          }
+          setType = stLower;
+        }
+
+        const parseStrictRep = (fieldName, val) => {
+          if (val === undefined || val === null) return { ok: true, value: null };
+          if (typeof val !== 'number' || !Number.isInteger(val) || val < 1 || val > 999) {
+            return {
+              ok: false,
+              error: `${exPrefix} ("${exName}"): "${fieldName}" must be an integer between 1 and 999 (or null).`
+            };
+          }
+          return { ok: true, value: val };
+        };
+
+        const minRes = parseStrictRep('repMin', ex.repMin);
+        if (!minRes.ok) return minRes;
+        const maxRes = parseStrictRep('repMax', ex.repMax);
+        if (!maxRes.ok) return maxRes;
+
+        if (minRes.value !== null && maxRes.value !== null && minRes.value > maxRes.value) {
+          return {
+            ok: false,
+            error: `${exPrefix} ("${exName}"): "repMin" (${minRes.value}) cannot be greater than "repMax" (${maxRes.value}).`
+          };
+        }
+
+        validatedExercises.push({
+          name: exName,
+          setType,
+          repMin: minRes.value,
+          repMax: maxRes.value
+        });
+      }
+
+      validated.push({
+        name: cleanName,
+        color: resolvedColor,
+        exercises: validatedExercises
+      });
+    }
+
+    return { ok: true, templates: validated };
+  }
+
+  function updateImportTemplateLiveStatus() {
+    if (!importTemplateTextarea || !importTemplateError || !importTemplatePreview) return;
+    const raw = importTemplateTextarea.value.trim();
+    if (!raw) {
+      importTemplateError.classList.add('hidden');
+      importTemplateError.textContent = '';
+      importTemplatePreview.classList.add('hidden');
+      importTemplatePreview.textContent = '';
+      return;
+    }
+
+    const res = validateAndParseTemplateJson(raw);
+    if (res.ok) {
+      importTemplateError.classList.add('hidden');
+      importTemplateError.textContent = '';
+      const summary = res.templates
+        .map((t) => `"${t.name}" (${t.exercises.length} ${t.exercises.length === 1 ? 'ex' : 'exs'})`)
+        .join(', ');
+      importTemplatePreview.textContent = `✓ Valid JSON · Ready to import ${res.templates.length} ${res.templates.length === 1 ? 'template' : 'templates'}: ${summary}`;
+      importTemplatePreview.classList.remove('hidden');
+    } else {
+      importTemplatePreview.classList.add('hidden');
+      importTemplatePreview.textContent = '';
+      importTemplateError.textContent = `Format Error: ${res.error}`;
+      importTemplateError.classList.remove('hidden');
+    }
+  }
+
+  function openImportTemplateModal() {
+    if (!importTemplateModal) return;
+    importTemplateTextarea.value = '';
+    if (importTemplateFileInput) importTemplateFileInput.value = '';
+    importTemplateError.classList.add('hidden');
+    importTemplateError.textContent = '';
+    importTemplatePreview.classList.add('hidden');
+    importTemplatePreview.textContent = '';
+    if (importTemplateOverwriteCheckbox) importTemplateOverwriteCheckbox.checked = true;
+    importTemplateModal.classList.remove('hidden');
+    setTimeout(() => importTemplateTextarea.focus(), 30);
+  }
+
+  function closeImportTemplateModal() {
+    if (importTemplateModal) importTemplateModal.classList.add('hidden');
+  }
+
+  function handleImportTemplateSubmit(e) {
+    e.preventDefault();
+    const res = validateAndParseTemplateJson(importTemplateTextarea.value);
+    if (!res.ok) {
+      importTemplatePreview.classList.add('hidden');
+      importTemplateError.textContent = `Format Error: ${res.error}`;
+      importTemplateError.classList.remove('hidden');
+      showToast('Invalid template JSON format');
+      return;
+    }
+
+    const overwrite = importTemplateOverwriteCheckbox ? importTemplateOverwriteCheckbox.checked : true;
+    let createdCount = 0;
+    let updatedCount = 0;
+
+    for (const incoming of res.templates) {
+      const existing = templates.find(
+        (t) => t.name.toLowerCase() === incoming.name.toLowerCase()
+      );
+
+      if (existing && overwrite) {
+        existing.name = incoming.name;
+        if (incoming.color) existing.color = incoming.color;
+        existing.exercises = incoming.exercises.map((ex) => ({ ...ex }));
+        existing.createdAt = new Date().toISOString();
+        updatedCount++;
+
+        if (activePlan && activePlan.name.toLowerCase() === existing.name.toLowerCase()) {
+          activePlan.name = existing.name;
+          activePlan.color = existing.color;
+          activePlan.exercises = existing.exercises.map((ex) => ({ ...ex }));
+          if (activePlan.activeIndex >= activePlan.exercises.length) {
+            activePlan.activeIndex = 0;
+          }
+          saveActivePlan();
+        }
+      } else {
+        let finalName = incoming.name;
+        if (existing) {
+          let suffix = 2;
+          while (templates.some((t) => t.name.toLowerCase() === `${incoming.name} (${suffix})`.toLowerCase())) {
+            suffix++;
+          }
+          finalName = `${incoming.name} (${suffix})`;
+        }
+        templates.unshift({
+          id: generateId(),
+          name: finalName,
+          color: incoming.color || getNextAutoColorId(),
+          createdAt: new Date().toISOString(),
+          exercises: incoming.exercises.map((ex) => ({ ...ex }))
+        });
+        createdCount++;
+      }
+    }
+
+    saveTemplates();
+    closeImportTemplateModal();
+    refreshActiveView();
+
+    const parts = [];
+    if (createdCount > 0) parts.push(`${createdCount} imported`);
+    if (updatedCount > 0) parts.push(`${updatedCount} updated`);
+    showToast(`Templates: ${parts.join(', ')}`);
+  }
+
+  async function copyTemplateJsonById(templateId) {
+    const tpl = templates.find((t) => t.id === templateId);
+    if (!tpl) return;
+    const cleanPayload = {
+      name: tpl.name,
+      color: tpl.color,
+      exercises: tpl.exercises.map((ex) => ({
+        name: ex.name,
+        setType: ex.setType || 'normal',
+        repMin: ex.repMin !== undefined ? ex.repMin : null,
+        repMax: ex.repMax !== undefined ? ex.repMax : null
+      }))
+    };
+    const ok = await copyTextToClipboard(JSON.stringify(cleanPayload, null, 2));
+    showToast(ok ? `Copied "${tpl.name}" JSON` : 'Copy failed');
+  }
+
   // --- Standalone Quick Weigh-In Card, Auto-Prompt Modal & iPhone Calendar Reminder (.ics) ---
   function hasTodayBodyweight() {
     const todayKey = getTodayKey();
@@ -1862,7 +2206,7 @@
     if (weighinPromptShownForDate === todayKey) return;
 
     // Don't interrupt if another modal is currently open
-    const anyModalOpen = [editModal, saveTemplateModal, mergeExerciseModal, cloudModal, backupModal].some(
+    const anyModalOpen = [editModal, saveTemplateModal, importTemplateModal, mergeExerciseModal, cloudModal, backupModal].some(
       (m) => m && !m.classList.contains('hidden')
     );
     if (anyModalOpen) return;
@@ -2117,6 +2461,7 @@
             </div>
             <div class="template-exercises-preview">${previewHtml}</div>
             <div class="template-card-actions">
+              <button type="button" class="text-btn" data-copy-template="${escapeHtml(tpl.id)}">Copy JSON</button>
               <button type="button" class="text-btn" data-edit-template="${escapeHtml(tpl.id)}">Edit</button>
               <button type="button" class="text-btn" style="color: var(--danger)" data-delete-template="${escapeHtml(tpl.id)}">Delete</button>
             </div>
@@ -4834,8 +5179,46 @@
       openSaveTemplateModal(todayKey, todaySets);
     });
 
-    // New Template button on Templates tab
+    // New & Import Template buttons on Templates tab
+    if (importTemplateBtn) {
+      importTemplateBtn.addEventListener('click', openImportTemplateModal);
+    }
     newTemplateBtn.addEventListener('click', openCreateTemplateModal);
+
+    // Import Template JSON Modal
+    if (importTemplateForm) {
+      importTemplateForm.addEventListener('submit', handleImportTemplateSubmit);
+    }
+    if (importTemplateCloseBtn) {
+      importTemplateCloseBtn.addEventListener('click', closeImportTemplateModal);
+    }
+    if (importTemplateModal) {
+      importTemplateModal.addEventListener('click', (e) => {
+        if (e.target === importTemplateModal) closeImportTemplateModal();
+      });
+    }
+    if (importTemplateTextarea) {
+      importTemplateTextarea.addEventListener('input', updateImportTemplateLiveStatus);
+    }
+    if (copyTplGeminiPromptBtn) {
+      copyTplGeminiPromptBtn.addEventListener('click', async () => {
+        const ok = await copyTextToClipboard(buildTemplateGeminiPrompt());
+        showToast(ok ? 'Gemini prompt copied!' : 'Copy failed');
+      });
+    }
+    if (importTemplateFileInput) {
+      importTemplateFileInput.addEventListener('change', (e) => {
+        const file = e.target.files && e.target.files[0];
+        if (!file) return;
+        const reader = new FileReader();
+        reader.onload = () => {
+          importTemplateTextarea.value = String(reader.result || '');
+          updateImportTemplateLiveStatus();
+        };
+        reader.readAsText(file);
+        importTemplateFileInput.value = '';
+      });
+    }
 
     // Save / Edit Template Modal
     saveTemplateForm.addEventListener('submit', handleSaveTemplateSubmit);
@@ -5004,6 +5387,12 @@
         }
         renderTemplatesView();
         showToast(`${tpl.name} → ${nextColor.label}`);
+        return;
+      }
+
+      const copyTplBtn = e.target.closest('[data-copy-template]');
+      if (copyTplBtn) {
+        copyTemplateJsonById(copyTplBtn.dataset.copyTemplate);
         return;
       }
 
