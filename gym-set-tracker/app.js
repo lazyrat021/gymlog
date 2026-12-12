@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = 'v2.13';
+  const APP_VERSION = 'v2.14';
   const STORAGE_KEY = 'ironlog_sets_v1';
   const SETTINGS_KEY = 'ironlog_settings_v1';
   const TEMPLATES_KEY = 'ironlog_templates_v1';
@@ -676,7 +676,73 @@
       btn.classList.toggle('active', active);
       btn.setAttribute('aria-checked', String(active));
     });
+    renderLastSessionHint();
     renderBackoffCalculator();
+  }
+
+  function computeOverloadRecommendation(workoutKey, prevSessionSets) {
+    if (!prevSessionSets || prevSessionSets.length === 0) return null;
+
+    const todayKey = getTodayKey();
+    const todayExerciseSets = sets
+      .filter((s) => s.date === todayKey && s.workout.toLowerCase() === workoutKey)
+      .sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
+
+    // Match sets of the currently selected set type (Top / Backoff / Normal)
+    const prevSameType = prevSessionSets.filter((s) => (s.setType || 'normal') === selectedSetType);
+    const todaySameType = todayExerciseSets.filter((s) => (s.setType || 'normal') === selectedSetType);
+
+    const sourcePool = prevSameType.length > 0 ? prevSameType : prevSessionSets;
+    const setIdx = Math.min(todaySameType.length, sourcePool.length - 1);
+    const refSet = sourcePool[setIdx];
+    if (!refSet) return null;
+
+    const unit = refSet.unit || settings.unit;
+    const step = unit === 'lb' ? 5 : 2.5;
+    const repCap = selectedSetType === 'top' ? 10 : 12;
+
+    let targetWeight = refSet.weight;
+    let targetReps = refSet.reps + 1;
+    let deltaLabel = '+1 rep';
+
+    if (refSet.reps >= repCap) {
+      targetWeight = Math.round((refSet.weight + step) * 100) / 100;
+      targetReps = Math.max(selectedSetType === 'top' ? 6 : 8, refSet.reps - 2);
+      deltaLabel = `+${formatWeight(step)} ${unit}`;
+    }
+
+    // Check if today's logged sets already achieved progressive overload over previous session's best
+    const bestOf = (arr) =>
+      arr.reduce(
+        (b, cur) =>
+          cur.weight > b.weight || (cur.weight === b.weight && cur.reps > b.reps) ? cur : b,
+        arr[0]
+      );
+
+    let hitOverloadToday = false;
+    if (todayExerciseSets.length > 0) {
+      const todayBest = bestOf(todayExerciseSets);
+      const prevBest = bestOf(prevSessionSets);
+      if (
+        (todayBest.unit || 'kg') === (prevBest.unit || 'kg') &&
+        (todayBest.weight > prevBest.weight ||
+          (todayBest.weight === prevBest.weight && todayBest.reps > prevBest.reps))
+      ) {
+        hitOverloadToday = true;
+      }
+    }
+
+    const typeShort = (SET_TYPE_META[selectedSetType] || SET_TYPE_META.normal).short;
+    const setNum = todaySameType.length + 1;
+
+    return {
+      weight: targetWeight,
+      reps: targetReps,
+      unit,
+      deltaLabel,
+      label: prevSameType.length > 0 ? `${typeShort} #${setNum}` : `Set #${todayExerciseSets.length + 1}`,
+      hitOverloadToday
+    };
   }
 
   function renderLastSessionHint() {
@@ -717,10 +783,31 @@
     const remarks = sessionSets.map((s) => (s.remark || '').trim()).filter(Boolean);
     const latestRemark = remarks.length > 0 ? remarks[remarks.length - 1] : '';
 
+    let overloadHtml = '';
+    if (isPrevDay) {
+      const rec = computeOverloadRecommendation(key, sessionSets);
+      if (rec) {
+        const hitHtml = rec.hitOverloadToday
+          ? '<div class="overload-hit-badge">✓ Progressive Overload hit today!</div>'
+          : '';
+        overloadHtml = `
+          ${hitHtml}
+          <div class="overload-row">
+            <span class="overload-text">
+              Target (${escapeHtml(rec.label)}): ${formatWeight(rec.weight)} ${escapeHtml(rec.unit)} × ${rec.reps}
+              <span class="overload-delta">(${escapeHtml(rec.deltaLabel)})</span>
+            </span>
+            <button type="button" class="overload-apply-btn" data-apply-weight="${formatWeight(rec.weight)}" data-apply-reps="${rec.reps}">Apply</button>
+          </div>
+        `;
+      }
+    }
+
     const labelText = isPrevDay ? `Last (${formatShortDate(targetDate)}):` : 'Earlier today:';
     lastSessionHint.innerHTML = `
       <div class="last-session-line"><span class="last-session-label">${labelText}</span>${summary}${moreText}</div>
       ${latestRemark ? `<div class="last-session-note">Note: ${escapeHtml(latestRemark)}</div>` : ''}
+      ${overloadHtml}
     `;
     lastSessionHint.classList.remove('hidden');
   }
@@ -4474,6 +4561,17 @@
       repsInput.focus();
       showToast(`Backoff set to ${pill.dataset.backoffWeight} ${settings.unit}`);
     });
+
+    if (lastSessionHint) {
+      lastSessionHint.addEventListener('click', (e) => {
+        const applyBtn = e.target.closest('.overload-apply-btn');
+        if (!applyBtn) return;
+        weightInput.value = applyBtn.dataset.applyWeight;
+        repsInput.value = applyBtn.dataset.applyReps;
+        renderBackoffCalculator();
+        showToast(`Target applied · ${applyBtn.dataset.applyWeight} × ${applyBtn.dataset.applyReps}`);
+      });
+    }
 
     clearWorkoutBtn.addEventListener('click', () => {
       workoutInput.value = '';
