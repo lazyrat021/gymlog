@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = 'v2.19';
+  const APP_VERSION = 'v2.20';
   const STORAGE_KEY = 'ironlog_sets_v1';
   const SETTINGS_KEY = 'ironlog_settings_v1';
   const TEMPLATES_KEY = 'ironlog_templates_v1';
@@ -4555,18 +4555,18 @@
         ? `style="--cal-bg:${color.bg};--cal-border:${color.border};"`
         : '';
 
-      const dots = [];
-      if (trained) {
-        dots.push(`<span class="cal-dot" style="background:${color.hex}"></span>`);
-      }
-      if (hasBw) {
-        dots.push('<span class="cal-dot" style="background:#38bdf8"></span>');
-      }
+      const trainedDotHtml = trained
+        ? `<span class="cal-dot" style="background:${color.hex}"></span>`
+        : '';
+      const bwText = hasBw ? formatWeight(ci.bodyweight) : '';
 
       cells.push(`
         <button type="button" class="${classes.join(' ')}" data-cal-date="${dk}" ${styleAttr}>
-          <span class="cal-day-num">${day}</span>
-          <span class="cal-dots">${dots.join('')}</span>
+          <span class="cal-cell-top">
+            <span class="cal-day-num">${day}</span>
+            ${trainedDotHtml}
+          </span>
+          <span class="cal-bw-val">${escapeHtml(bwText)}</span>
         </button>
       `);
     }
@@ -4578,7 +4578,7 @@
         `<span class="legend-item"><i class="seg-dot" style="background:${item.hex}"></i>${escapeHtml(item.label)}</span>`
     );
     legendItems.push(
-      '<span class="legend-item"><i class="seg-dot" style="background:#38bdf8"></i>Morning BW</span>'
+      '<span class="legend-item"><span class="cal-legend-bw">70.5</span>Morning BW</span>'
     );
     calLegend.innerHTML = legendItems.join('');
 

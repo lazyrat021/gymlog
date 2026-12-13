@@ -2261,7 +2261,7 @@ body {
 
 .cal-cell {
   appearance: none;
-  aspect-ratio: 1 / 1;
+  min-height: 46px;
   border-radius: 10px;
   border: 1px solid transparent;
   background: var(--surface-elevated);
@@ -2271,7 +2271,7 @@ body {
   align-items: center;
   justify-content: center;
   gap: 3px;
-  padding: 2px;
+  padding: 4px 2px;
   cursor: pointer;
   position: relative;
 }
@@ -2298,10 +2298,35 @@ body {
   box-shadow: 0 0 0 1px #ffffff;
 }
 
+.cal-cell-top {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+}
+
 .cal-day-num {
   font-size: 12px;
   font-weight: 700;
   line-height: 1;
+}
+
+.cal-bw-val {
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1;
+  min-height: 10px;
+  color: var(--backoff-color);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.03em;
+  white-space: nowrap;
+}
+
+.cal-legend-bw {
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--backoff-color);
+  font-variant-numeric: tabular-nums;
 }
 
 .cal-dots {
@@ -2315,6 +2340,7 @@ body {
   width: 5px;
   height: 5px;
   border-radius: 50%;
+  flex-shrink: 0;
 }
 
 .cal-legend {
