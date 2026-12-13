@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = 'v2.17';
+  const APP_VERSION = 'v2.18';
   const STORAGE_KEY = 'ironlog_sets_v1';
   const SETTINGS_KEY = 'ironlog_settings_v1';
   const TEMPLATES_KEY = 'ironlog_templates_v1';
@@ -30,6 +30,24 @@
   };
 
   const SET_TYPE_ORDER = ['normal', 'top', 'backoff'];
+
+  const DEFAULT_REP_RANGES = {
+    top: { repMin: 6, repMax: 8 },
+    backoff: { repMin: 8, repMax: 12 },
+    normal: { repMin: 8, repMax: 12 }
+  };
+
+  function getDefaultRepRange(type) {
+    const d = DEFAULT_REP_RANGES[type] || DEFAULT_REP_RANGES.normal;
+    return { repMin: d.repMin, repMax: d.repMax };
+  }
+
+  function isDefaultOrEmptyRepRange(block, type) {
+    if (!block) return true;
+    if (block.repMin === null && block.repMax === null) return true;
+    const def = getDefaultRepRange(type);
+    return block.repMin === def.repMin && block.repMax === def.repMax;
+  }
 
   const SET_PLAN_PRESETS = [
     { id: '3n', label: '3N', title: '3 Normal sets', blocks: [{ type: 'normal', count: 3 }] },
@@ -380,12 +398,18 @@
     if (ex && Array.isArray(ex.sets) && ex.sets.length > 0) {
       return ex.sets.map((b) => ({ ...b }));
     }
+    const type = ex && ['top', 'backoff', 'normal'].includes(ex.setType) ? ex.setType : 'normal';
+    const hasCustom =
+      ex &&
+      ((ex.repMin !== undefined && ex.repMin !== null) ||
+        (ex.repMax !== undefined && ex.repMax !== null));
+    const def = getDefaultRepRange(type);
     return [
       {
-        type: ex && ['top', 'backoff', 'normal'].includes(ex.setType) ? ex.setType : 'normal',
+        type,
         count: 1,
-        repMin: ex && ex.repMin !== undefined ? ex.repMin : null,
-        repMax: ex && ex.repMax !== undefined ? ex.repMax : null
+        repMin: hasCustom ? (ex.repMin !== undefined ? ex.repMin : null) : def.repMin,
+        repMax: hasCustom ? (ex.repMax !== undefined ? ex.repMax : null) : def.repMax
       }
     ];
   }
@@ -531,7 +555,9 @@
       const entry = normalizeExerciseEntry(item);
       if (!entry) continue;
       if (isLoggedSet) {
-        entry.sets = [{ type: entry.setType, count: 1, repMin: null, repMax: null }];
+        const def = getDefaultRepRange(entry.setType);
+        entry.sets = [{ type: entry.setType, count: 1, repMin: def.repMin, repMax: def.repMax }];
+        syncExercisePrimaryFields(entry);
       }
       const key = entry.name.toLowerCase();
       if (!byKey.has(key)) {
@@ -545,7 +571,8 @@
           if (lastBlock && lastBlock.type === entry.setType && lastBlock.count < 20) {
             lastBlock.count++;
           } else if (existing.sets.length < 10) {
-            existing.sets.push({ type: entry.setType, count: 1, repMin: null, repMax: null });
+            const def = getDefaultRepRange(entry.setType);
+            existing.sets.push({ type: entry.setType, count: 1, repMin: def.repMin, repMax: def.repMax });
           }
           syncExercisePrimaryFields(existing);
         } else {
@@ -1051,8 +1078,9 @@
 
     const unit = refSet.unit || settings.unit;
     const step = unit === 'lb' ? 5 : 2.5;
-    const defaultCap = selectedSetType === 'top' ? 10 : 12;
-    const defaultFloor = selectedSetType === 'top' ? 6 : 8;
+    const defRange = getDefaultRepRange(selectedSetType);
+    const defaultFloor = defRange.repMin;
+    const defaultCap = defRange.repMax;
 
     const tplCfg = findTemplateExerciseConfig(workoutKey);
     const repTarget = findMatchingRepTargetForType(tplCfg, selectedSetType, todaySameType.length);
@@ -1904,6 +1932,7 @@
         const blocksHtml = blocks
           .map((b, bIdx) => {
             const meta = SET_TYPE_META[b.type] || SET_TYPE_META.normal;
+            const defRep = getDefaultRepRange(b.type);
             return `
               <div class="tpl-block-row">
                 <button type="button" class="tpl-block-type-btn type-${b.type}" data-tpl-cycle-type="${idx}:${bIdx}" title="Tap to switch Normal / Top / Backoff">${meta.short} ▾</button>
@@ -1913,9 +1942,9 @@
                   <button type="button" class="tpl-block-step-btn" data-tpl-count-delta="${idx}:${bIdx}:1" ${b.count >= 20 ? 'disabled' : ''} aria-label="Increase sets">+</button>
                 </div>
                 <div class="tpl-rep-range">
-                  <input type="number" class="tpl-rep-input" data-tpl-rep-min="${idx}:${bIdx}" inputmode="numeric" min="1" max="999" placeholder="6" value="${b.repMin !== null ? b.repMin : ''}" aria-label="Min target reps" />
+                  <input type="number" class="tpl-rep-input" data-tpl-rep-min="${idx}:${bIdx}" inputmode="numeric" min="1" max="999" placeholder="${defRep.repMin}" value="${b.repMin !== null ? b.repMin : ''}" aria-label="Min target reps" />
                   <span>–</span>
-                  <input type="number" class="tpl-rep-input" data-tpl-rep-max="${idx}:${bIdx}" inputmode="numeric" min="1" max="999" placeholder="12" value="${b.repMax !== null ? b.repMax : ''}" aria-label="Max target reps" />
+                  <input type="number" class="tpl-rep-input" data-tpl-rep-max="${idx}:${bIdx}" inputmode="numeric" min="1" max="999" placeholder="${defRep.repMax}" value="${b.repMax !== null ? b.repMax : ''}" aria-label="Max target reps" />
                 </div>
                 ${
                   blocks.length > 1
@@ -1963,12 +1992,13 @@
       showToast('Already in template');
       return false;
     }
+    const defNormal = getDefaultRepRange('normal');
     pendingTemplateExercises.push({
       name: clean,
       setType: 'normal',
-      repMin: null,
-      repMax: null,
-      sets: [{ type: 'normal', count: 3, repMin: null, repMax: null }]
+      repMin: defNormal.repMin,
+      repMax: defNormal.repMax,
+      sets: [{ type: 'normal', count: 3, repMin: defNormal.repMin, repMax: defNormal.repMax }]
     });
     templateAddExerciseInput.value = '';
     renderTemplateEditorExercises();
@@ -2203,8 +2233,8 @@
       '  - `sets`：組數規劃陣列（支援混合組別，例如 2 Top + 1 Backoff、1 Top + 1 Backoff、3 Normal），每個區塊包含：',
       '    - `type`：僅限 "top"、"backoff" 或 "normal"',
       '    - `count`：組數（1–20 的正整數）',
-      '    - `repMin`：目標最低次數（正整數，或 null）',
-      '    - `repMax`：目標最高次數（正整數且 >= repMin，或 null）',
+      '    - `repMin`：目標最低次數（正整數；預設 top=6、backoff=8、normal=8）',
+      '    - `repMax`：目標最高次數（正整數且 >= repMin；預設 top=8、backoff=12、normal=12）',
       '',
       '輸出範例：',
       '```json',
@@ -2216,20 +2246,20 @@
       '      "name": "Chest Press",',
       '      "sets": [',
       '        { "type": "top", "count": 2, "repMin": 6, "repMax": 8 },',
-      '        { "type": "backoff", "count": 1, "repMin": 10, "repMax": 12 }',
+      '        { "type": "backoff", "count": 1, "repMin": 8, "repMax": 12 }',
       '      ]',
       '    },',
       '    {',
       '      "name": "Incline Chest Press",',
       '      "sets": [',
-      '        { "type": "top", "count": 1, "repMin": 6, "repMax": 10 },',
-      '        { "type": "backoff", "count": 1, "repMin": 10, "repMax": 12 }',
+      '        { "type": "top", "count": 1, "repMin": 6, "repMax": 8 },',
+      '        { "type": "backoff", "count": 1, "repMin": 8, "repMax": 12 }',
       '      ]',
       '    },',
       '    {',
       '      "name": "Cable Fly",',
       '      "sets": [',
-      '        { "type": "normal", "count": 3, "repMin": 12, "repMax": 15 }',
+      '        { "type": "normal", "count": 3, "repMin": 8, "repMax": 12 }',
       '      ]',
       '    }',
       '  ]',
@@ -2439,15 +2469,29 @@
                 error: `${blkScope}: "count" must be an integer between 1 and 20.`
               };
             }
+            const blkHasNoRepFields =
+              blk.repMin === undefined &&
+              blk.repMax === undefined &&
+              minRes.value === null &&
+              maxRes.value === null;
+            const blkDefRep = getDefaultRepRange(blkType);
             const bMinRes = parseStrictRep(
               'repMin',
-              blk.repMin !== undefined ? blk.repMin : minRes.value,
+              blkHasNoRepFields
+                ? blkDefRep.repMin
+                : blk.repMin !== undefined
+                  ? blk.repMin
+                  : minRes.value,
               blkScope
             );
             if (!bMinRes.ok) return bMinRes;
             const bMaxRes = parseStrictRep(
               'repMax',
-              blk.repMax !== undefined ? blk.repMax : maxRes.value,
+              blkHasNoRepFields
+                ? blkDefRep.repMax
+                : blk.repMax !== undefined
+                  ? blk.repMax
+                  : maxRes.value,
               blkScope
             );
             if (!bMaxRes.ok) return bMaxRes;
@@ -5732,9 +5776,16 @@
         const bIdx = parseInt(bIdxStr, 10);
         const ex = pendingTemplateExercises[idx];
         if (ex && Array.isArray(ex.sets) && ex.sets[bIdx]) {
-          const cur = ex.sets[bIdx].type || 'normal';
+          const blk = ex.sets[bIdx];
+          const cur = blk.type || 'normal';
           const next = SET_TYPE_ORDER[(SET_TYPE_ORDER.indexOf(cur) + 1) % SET_TYPE_ORDER.length];
-          ex.sets[bIdx].type = next;
+          const shouldUpdateDefaultReps = isDefaultOrEmptyRepRange(blk, cur);
+          blk.type = next;
+          if (shouldUpdateDefaultReps) {
+            const nextDef = getDefaultRepRange(next);
+            blk.repMin = nextDef.repMin;
+            blk.repMax = nextDef.repMax;
+          }
           syncExercisePrimaryFields(ex);
           renderTemplateEditorExercises();
         }
@@ -5781,7 +5832,8 @@
           if (ex.sets.length < 10) {
             const lastType = ex.sets[ex.sets.length - 1].type;
             const nextType = lastType === 'top' ? 'backoff' : 'normal';
-            ex.sets.push({ type: nextType, count: 1, repMin: null, repMax: null });
+            const nextDef = getDefaultRepRange(nextType);
+            ex.sets.push({ type: nextType, count: 1, repMin: nextDef.repMin, repMax: nextDef.repMax });
             syncExercisePrimaryFields(ex);
             renderTemplateEditorExercises();
           }
@@ -5806,11 +5858,12 @@
           }
           ex.sets = preset.blocks.map((pb) => {
             const savedRange = existingByType.get(pb.type);
+            const defRep = getDefaultRepRange(pb.type);
             return {
               type: pb.type,
               count: pb.count,
-              repMin: savedRange ? savedRange.repMin : null,
-              repMax: savedRange ? savedRange.repMax : null
+              repMin: savedRange ? savedRange.repMin : defRep.repMin,
+              repMax: savedRange ? savedRange.repMax : defRep.repMax
             };
           });
           syncExercisePrimaryFields(ex);
