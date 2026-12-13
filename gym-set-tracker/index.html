@@ -15,7 +15,7 @@
   <link rel="manifest" href="manifest.json" />
   <link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180.png" />
   <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png" />
-  <link rel="stylesheet" href="styles.css?v=2.18" />
+  <link rel="stylesheet" href="styles.css?v=2.19" />
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -24,7 +24,7 @@
       <div class="header-left">
         <div class="title-row">
           <h1 class="app-title" id="header-title">Today</h1>
-          <span class="version-badge" id="app-version-badge">v2.18</span>
+          <span class="version-badge" id="app-version-badge">v2.19</span>
         </div>
         <p class="app-subtitle" id="header-subtitle"></p>
       </div>
@@ -216,11 +216,35 @@
           <div>
             <div class="today-title-row">
               <h2 class="section-title">Today's Sets</h2>
-              <span id="today-day-name-pill" class="day-name-pill hidden"></span>
+              <button type="button" id="today-day-name-pill" class="day-name-pill day-name-pill-btn empty" aria-expanded="false" title="Tap to change today's routine label">+ Label</button>
             </div>
             <span class="section-meta" id="today-summary-meta">0 sets</span>
           </div>
           <button type="button" id="save-today-template-btn" class="secondary-btn small hidden">Name &amp; Save</button>
+        </div>
+
+        <!-- Inline Quick Picker for Today's Routine Label -->
+        <div id="today-day-picker" class="card today-day-picker hidden">
+          <div class="field-label-row">
+            <span class="field-label">Today's Routine</span>
+            <div class="today-picker-header-actions">
+              <button type="button" id="today-day-clear-btn" class="text-btn hidden">Clear</button>
+              <button type="button" id="today-day-close-btn" class="text-btn">Done</button>
+            </div>
+          </div>
+          <div id="today-day-template-chips" class="chip-row" aria-label="Saved templates"></div>
+          <button type="button" id="today-day-follow-btn" class="secondary-btn small full-width hidden"></button>
+          <form id="today-day-custom-form" class="tpl-add-row" autocomplete="off">
+            <input
+              type="text"
+              id="today-day-custom-input"
+              class="text-input"
+              placeholder="Custom routine name (e.g. Push, Upper A)"
+              maxlength="60"
+              enterkeyhint="done"
+            />
+            <button type="submit" class="secondary-btn">Set</button>
+          </form>
         </div>
 
         <div id="today-list" class="workout-groups"></div>
@@ -919,7 +943,7 @@
         <div class="setting-row">
           <div>
             <div class="setting-label">App Updates</div>
-            <div class="setting-desc">Current version: <span id="settings-version-inline">v2.18</span></div>
+            <div class="setting-desc">Current version: <span id="settings-version-inline">v2.19</span></div>
           </div>
           <button type="button" id="check-update-btn" class="secondary-btn">Check Now</button>
         </div>
@@ -972,7 +996,7 @@
           <button type="button" id="clear-all-btn" class="danger-btn small">Clear</button>
         </div>
       </div>
-      <p class="storage-note">IronLog <span id="settings-version-text">v2.18</span> · Stored privately on your iPhone, 100% offline.</p>
+      <p class="storage-note">IronLog <span id="settings-version-text">v2.19</span> · Stored privately on your iPhone, 100% offline.</p>
     </div>
   </div>
 
@@ -988,6 +1012,6 @@
   <!-- Toast Notification -->
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="app.js?v=2.18"></script>
+  <script src="app.js?v=2.19"></script>
 </body>
 </html>

@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = 'v2.18';
+  const APP_VERSION = 'v2.19';
   const STORAGE_KEY = 'ironlog_sets_v1';
   const SETTINGS_KEY = 'ironlog_settings_v1';
   const TEMPLATES_KEY = 'ironlog_templates_v1';
@@ -138,6 +138,13 @@
   const remarkQuickChips = document.getElementById('remark-quick-chips');
   const todaySummaryMeta = document.getElementById('today-summary-meta');
   const todayDayNamePill = document.getElementById('today-day-name-pill');
+  const todayDayPicker = document.getElementById('today-day-picker');
+  const todayDayClearBtn = document.getElementById('today-day-clear-btn');
+  const todayDayCloseBtn = document.getElementById('today-day-close-btn');
+  const todayDayTemplateChips = document.getElementById('today-day-template-chips');
+  const todayDayFollowBtn = document.getElementById('today-day-follow-btn');
+  const todayDayCustomForm = document.getElementById('today-day-custom-form');
+  const todayDayCustomInput = document.getElementById('today-day-custom-input');
   const todayList = document.getElementById('today-list');
   const saveTodayTemplateBtn = document.getElementById('save-today-template-btn');
 
@@ -1739,11 +1746,15 @@
     };
     saveActivePlan();
 
-    // Auto-label today with this workout name if today isn't named yet
+    // Always sync today's workout label to the template being followed
     const todayKey = getTodayKey();
-    if (!dayNames[todayKey]) {
+    if (dayNames[todayKey] !== name) {
       dayNames[todayKey] = name;
       saveDayNames();
+    }
+    if (todayDayPicker) {
+      todayDayPicker.classList.add('hidden');
+      if (todayDayNamePill) todayDayNamePill.setAttribute('aria-expanded', 'false');
     }
 
     switchTab('log');
@@ -1764,9 +1775,24 @@
   }
 
   function exitActivePlan() {
+    const exitedName = activePlan ? activePlan.name : '';
     activePlan = null;
     saveActivePlan();
-    renderActivePlan();
+
+    // If no sets were logged today and today's label came from this exited routine, clear it cleanly
+    const todayKey = getTodayKey();
+    const hasTodaySets = sets.some((s) => s.date === todayKey);
+    if (
+      !hasTodaySets &&
+      exitedName &&
+      dayNames[todayKey] &&
+      dayNames[todayKey].toLowerCase() === exitedName.toLowerCase()
+    ) {
+      delete dayNames[todayKey];
+      saveDayNames();
+    }
+
+    renderLogView();
     showToast('Exited routine');
   }
 
@@ -2144,6 +2170,11 @@
             activePlan.activeIndex = 0;
           }
           saveActivePlan();
+        }
+        const todayKey = getTodayKey();
+        if (dayNames[todayKey] && dayNames[todayKey].toLowerCase() === oldName.toLowerCase()) {
+          dayNames[todayKey] = name;
+          saveDayNames();
         }
       }
       closeSaveTemplateModal();
@@ -2839,6 +2870,86 @@
     showToast(`Reminder file ready (${wdTime} / ${weTime})`);
   }
 
+  function setTodayDayLabel(newName) {
+    const todayKey = getTodayKey();
+    const clean = normalizeWorkoutName(String(newName || ''));
+    if (clean) {
+      dayNames[todayKey] = clean;
+    } else {
+      delete dayNames[todayKey];
+    }
+    saveDayNames();
+    renderLogView();
+  }
+
+  function renderTodayDayPicker() {
+    if (!todayDayPicker || todayDayPicker.classList.contains('hidden')) return;
+    const todayKey = getTodayKey();
+    const currentName = (dayNames[todayKey] || '').trim();
+    const currentKey = currentName.toLowerCase();
+
+    if (todayDayClearBtn) {
+      todayDayClearBtn.classList.toggle('hidden', !currentName);
+    }
+
+    if (todayDayTemplateChips) {
+      if (templates.length === 0) {
+        todayDayTemplateChips.innerHTML =
+          '<span class="section-meta">No saved templates yet — enter a custom name below.</span>';
+      } else {
+        todayDayTemplateChips.innerHTML = templates
+          .map((tpl) => {
+            const c = getColorMeta(tpl.color);
+            const isSelected = tpl.name.toLowerCase() === currentKey;
+            return `
+              <button
+                type="button"
+                class="chip today-tpl-chip ${isSelected ? 'selected' : ''}"
+                data-today-tpl-id="${escapeHtml(tpl.id)}"
+                style="--tpl-color:${c.hex};--tpl-bg:${c.bg};--tpl-border:${c.border};"
+              >
+                <span class="today-tpl-dot"></span>${escapeHtml(tpl.name)}
+              </button>
+            `;
+          })
+          .join('');
+      }
+    }
+
+    if (todayDayFollowBtn) {
+      const matchedTpl = currentKey
+        ? templates.find((t) => t.name.toLowerCase() === currentKey)
+        : null;
+      const alreadyFollowing = Boolean(
+        matchedTpl && activePlan && activePlan.name.toLowerCase() === matchedTpl.name.toLowerCase()
+      );
+      if (matchedTpl && !alreadyFollowing) {
+        todayDayFollowBtn.textContent = `Follow "${matchedTpl.name}" Checklist →`;
+        todayDayFollowBtn.dataset.followTplId = matchedTpl.id;
+        todayDayFollowBtn.classList.remove('hidden');
+      } else {
+        todayDayFollowBtn.classList.add('hidden');
+        delete todayDayFollowBtn.dataset.followTplId;
+      }
+    }
+  }
+
+  function toggleTodayDayPicker(forceOpen = null) {
+    if (!todayDayPicker) return;
+    const isCurrentlyHidden = todayDayPicker.classList.contains('hidden');
+    const shouldOpen = forceOpen === null ? isCurrentlyHidden : Boolean(forceOpen);
+    todayDayPicker.classList.toggle('hidden', !shouldOpen);
+    if (todayDayNamePill) {
+      todayDayNamePill.setAttribute('aria-expanded', String(shouldOpen));
+    }
+    if (shouldOpen) {
+      if (todayDayCustomInput) {
+        todayDayCustomInput.value = dayNames[getTodayKey()] || '';
+      }
+      renderTodayDayPicker();
+    }
+  }
+
   // --- TAB 1: LOG VIEW ---
   function renderLogView() {
     renderQuickWeighinCard();
@@ -2854,14 +2965,20 @@
     const todayName = dayNames[todayKey];
     if (todayName) {
       const pillColor = getColorForWorkoutDayName(todayName);
-      todayDayNamePill.textContent = todayName;
+      todayDayNamePill.textContent = `${todayName} ▾`;
       todayDayNamePill.style.setProperty('--tpl-color', pillColor.hex);
       todayDayNamePill.style.setProperty('--tpl-bg', pillColor.bg);
       todayDayNamePill.style.setProperty('--tpl-border', pillColor.border);
-      todayDayNamePill.classList.remove('hidden');
+      todayDayNamePill.classList.remove('empty', 'hidden');
     } else {
-      todayDayNamePill.classList.add('hidden');
+      todayDayNamePill.textContent = '+ Label';
+      todayDayNamePill.style.removeProperty('--tpl-color');
+      todayDayNamePill.style.removeProperty('--tpl-bg');
+      todayDayNamePill.style.removeProperty('--tpl-border');
+      todayDayNamePill.classList.add('empty');
+      todayDayNamePill.classList.remove('hidden');
     }
+    renderTodayDayPicker();
 
     const topCount = todaySets.filter((s) => s.setType === 'top').length;
     const summaryParts = [`${todaySets.length} ${todaySets.length === 1 ? 'set' : 'sets'}`];
@@ -5698,6 +5815,55 @@
       const todaySets = sets.filter((s) => s.date === todayKey);
       openSaveTemplateModal(todayKey, todaySets);
     });
+
+    // Today's Routine Label quick picker
+    if (todayDayNamePill) {
+      todayDayNamePill.addEventListener('click', () => toggleTodayDayPicker());
+    }
+    if (todayDayCloseBtn) {
+      todayDayCloseBtn.addEventListener('click', () => toggleTodayDayPicker(false));
+    }
+    if (todayDayClearBtn) {
+      todayDayClearBtn.addEventListener('click', () => {
+        setTodayDayLabel('');
+        if (todayDayCustomInput) todayDayCustomInput.value = '';
+        toggleTodayDayPicker(false);
+        showToast("Cleared today's routine label");
+      });
+    }
+    if (todayDayTemplateChips) {
+      todayDayTemplateChips.addEventListener('click', (e) => {
+        const chip = e.target.closest('[data-today-tpl-id]');
+        if (!chip) return;
+        const tpl = templates.find((t) => t.id === chip.dataset.todayTplId);
+        if (!tpl) return;
+        setTodayDayLabel(tpl.name);
+        if (todayDayCustomInput) todayDayCustomInput.value = tpl.name;
+        showToast(`Today set to "${tpl.name}"`);
+      });
+    }
+    if (todayDayFollowBtn) {
+      todayDayFollowBtn.addEventListener('click', () => {
+        const tpl = templates.find((t) => t.id === todayDayFollowBtn.dataset.followTplId);
+        if (!tpl) return;
+        toggleTodayDayPicker(false);
+        startFollowingWorkout(tpl.name, tpl.exercises, tpl.color);
+      });
+    }
+    if (todayDayCustomForm) {
+      todayDayCustomForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        const name = normalizeWorkoutName(todayDayCustomInput.value);
+        if (!name) {
+          todayDayCustomInput.focus();
+          showToast('Enter a routine name');
+          return;
+        }
+        setTodayDayLabel(name);
+        toggleTodayDayPicker(false);
+        showToast(`Today set to "${name}"`);
+      });
+    }
 
     // New & Import Template buttons on Templates tab
     if (importTemplateBtn) {
