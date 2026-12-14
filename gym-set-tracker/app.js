@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = 'v2.22';
+  const APP_VERSION = 'v2.23';
   const STORAGE_KEY = 'ironlog_sets_v1';
   const SETTINGS_KEY = 'ironlog_settings_v1';
   const TEMPLATES_KEY = 'ironlog_templates_v1';
@@ -92,6 +92,8 @@
   let historyCollapsedRecent = new Set();
   let isActivePlanCollapsed = false;
   let isLogExtrasExpanded = false;
+  let userClearedWorkout = false;
+  let isAutoSelectingPlan = false;
   let toastTimer = null;
   let toastActionHandler = null;
   let swRegistration = null;
@@ -1038,6 +1040,7 @@
       const todayKey = getTodayKey();
       const sameDay = parsed.startedDate === todayKey;
       const safeIndex =
+        sameDay &&
         Number.isInteger(parsed.activeIndex) &&
         parsed.activeIndex >= 0 &&
         parsed.activeIndex < exercises.length
@@ -1776,6 +1779,7 @@
   }
 
   function prefillFromWorkout(workoutName) {
+    userClearedWorkout = false;
     workoutInput.value = workoutName;
     updateClearWorkoutBtn();
 
@@ -1921,12 +1925,16 @@
 
   function selectPlanExercise(index, shouldFocus = false) {
     if (!activePlan || !activePlan.exercises[index]) return;
+    userClearedWorkout = false;
     activePlan.activeIndex = index;
     saveActivePlan();
 
     const entry = activePlan.exercises[index];
     const workoutName = entry.name;
     workoutInput.value = workoutName;
+    workoutInput.classList.remove('input-prefilled-flash');
+    void workoutInput.offsetWidth;
+    workoutInput.classList.add('input-prefilled-flash');
     remarkInput.value = '';
     syncRemarkChipHighlights(remarkInput, remarkQuickChips);
     updateLogExtrasSummary();
@@ -1985,6 +1993,8 @@
       activeIndex: 0,
       manualDone: []
     };
+    isActivePlanCollapsed = false;
+    userClearedWorkout = false;
     saveActivePlan();
 
     // Always sync today's workout label to the template being followed
@@ -1998,8 +2008,10 @@
       if (todayDayNamePill) todayDayNamePill.setAttribute('aria-expanded', 'false');
     }
 
+    // Pre-populate the first exercise immediately before switching to Log tab
+    workoutInput.value = exercises[0].name;
     switchTab('log');
-    // Always start with the FIRST exercise in the workout routine
+    // Always start with the FIRST exercise in the workout routine (weight, reps, set type & target)
     selectPlanExercise(0, false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
     showToast(`Following "${name}" · Start: ${exercises[0].name}`);
@@ -3234,6 +3246,29 @@
 
   // --- TAB 1: LOG VIEW ---
   function renderLogView() {
+    // Auto-fill active/first exercise into Workout Name when following a routine (e.g. on reopen/reload)
+    if (
+      activePlan &&
+      Array.isArray(activePlan.exercises) &&
+      activePlan.exercises.length > 0 &&
+      !workoutInput.value.trim() &&
+      !userClearedWorkout &&
+      !isAutoSelectingPlan
+    ) {
+      const targetIdx =
+        Number.isInteger(activePlan.activeIndex) &&
+        activePlan.activeIndex >= 0 &&
+        activePlan.activeIndex < activePlan.exercises.length
+          ? activePlan.activeIndex
+          : 0;
+      isAutoSelectingPlan = true;
+      try {
+        selectPlanExercise(targetIdx, false);
+      } finally {
+        isAutoSelectingPlan = false;
+      }
+    }
+
     renderQuickWeighinCard();
     renderActivePlan();
     renderWorkoutSuggestions();
@@ -6083,6 +6118,7 @@
 
     // Workout input & suggestions
     workoutInput.addEventListener('input', () => {
+      userClearedWorkout = workoutInput.value.trim() === '';
       updateClearWorkoutBtn();
       renderWorkoutSuggestions();
       renderActivePlan();
@@ -6114,6 +6150,7 @@
     }
 
     clearWorkoutBtn.addEventListener('click', () => {
+      userClearedWorkout = true;
       workoutInput.value = '';
       weightInput.value = '';
       repsInput.value = '';

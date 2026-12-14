@@ -3478,6 +3478,21 @@ body {
   color: #000000 !important;
 }
 
+.input-prefilled-flash {
+  animation: prefillFlash 0.65s ease-out;
+}
+
+@keyframes prefillFlash {
+  0% {
+    border-color: var(--top-color);
+    box-shadow: 0 0 0 2px rgba(245, 158, 11, 0.28);
+  }
+  100% {
+    border-color: var(--border);
+    box-shadow: none;
+  }
+}
+
 .hidden {
   display: none !important;
 }
