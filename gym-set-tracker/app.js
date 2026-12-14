@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = 'v2.21';
+  const APP_VERSION = 'v2.22';
   const STORAGE_KEY = 'ironlog_sets_v1';
   const SETTINGS_KEY = 'ironlog_settings_v1';
   const TEMPLATES_KEY = 'ironlog_templates_v1';
@@ -154,6 +154,7 @@
   const todayDayFollowBtn = document.getElementById('today-day-follow-btn');
   const todayDayCustomForm = document.getElementById('today-day-custom-form');
   const todayDayCustomInput = document.getElementById('today-day-custom-input');
+  const todayStatsStrip = document.getElementById('today-stats-strip');
   const todayList = document.getElementById('today-list');
   const saveTodayTemplateBtn = document.getElementById('save-today-template-btn');
 
@@ -687,6 +688,168 @@
       }
     }
     return fallback;
+  }
+
+  function findTemplateExerciseConfigForRoutine(workoutKey, routineName) {
+    if (routineName) {
+      const matchedTpl = templates.find(
+        (t) => t && t.name && t.name.toLowerCase() === routineName.toLowerCase()
+      );
+      if (matchedTpl && Array.isArray(matchedTpl.exercises)) {
+        const match = matchedTpl.exercises.find(
+          (ex) => ex && ex.name && ex.name.toLowerCase() === workoutKey
+        );
+        if (match) return match;
+      }
+    }
+    return findTemplateExerciseConfig(workoutKey);
+  }
+
+  function formatExerciseTargetPlainText(entry) {
+    if (!entry || typeof entry !== 'object') return '';
+    if (Array.isArray(entry.sets) && entry.sets.length > 0) {
+      return entry.sets
+        .map((b) => {
+          const meta = SET_TYPE_META[b.type] || SET_TYPE_META.normal;
+          const repText = formatRepRange(b, false);
+          return `${b.count}×${meta.short}${repText ? ` ${repText}` : ''}`;
+        })
+        .join(' + ');
+    }
+    const parts = [];
+    if (entry.setType && entry.setType !== 'normal') {
+      parts.push((SET_TYPE_META[entry.setType] || SET_TYPE_META.normal).short);
+    }
+    const repText = formatRepRange(entry, parts.length === 0);
+    if (repText) parts.push(repText);
+    return parts.join(' ');
+  }
+
+  function calcE1rm(weight, reps) {
+    const w = Number(weight);
+    const r = Number(reps);
+    if (!Number.isFinite(w) || w <= 0 || !Number.isFinite(r) || r < 1) return 0;
+    return r === 1 ? w : w * (1 + r / 30);
+  }
+
+  function computePRSetIds() {
+    const prIds = new Set();
+    const byKey = new Map();
+
+    for (const s of sets) {
+      if (!s || !s.id || !s.workout || !Number.isFinite(Number(s.weight)) || Number(s.weight) <= 0) {
+        continue;
+      }
+      const key = `${s.workout.toLowerCase()}__${s.unit || 'kg'}`;
+      if (!byKey.has(key)) byKey.set(key, new Map());
+      const dateMap = byKey.get(key);
+      if (!dateMap.has(s.date)) dateMap.set(s.date, []);
+      dateMap.get(s.date).push(s);
+    }
+
+    for (const dateMap of byKey.values()) {
+      const dates = Array.from(dateMap.keys()).sort((a, b) => a.localeCompare(b));
+      if (dates.length < 2) continue; // First session is baseline, not a PR
+
+      let bestWeight = 0;
+      let bestE1rm = 0;
+
+      for (let dIdx = 0; dIdx < dates.length; dIdx++) {
+        const daySets = dateMap.get(dates[dIdx]);
+        let dayTopWeightSet = null;
+        let dayTopE1rmSet = null;
+        let dayMaxW = 0;
+        let dayMaxE1rm = 0;
+
+        for (const s of daySets) {
+          const w = Number(s.weight);
+          const r = Number(s.reps) || 1;
+          const e1 = calcE1rm(w, r);
+          if (
+            w > dayMaxW ||
+            (w === dayMaxW && dayTopWeightSet && r > dayTopWeightSet.reps)
+          ) {
+            dayMaxW = w;
+            dayTopWeightSet = s;
+          }
+          if (e1 > dayMaxE1rm) {
+            dayMaxE1rm = e1;
+            dayTopE1rmSet = s;
+          }
+        }
+
+        if (dIdx > 0) {
+          if (dayTopWeightSet && dayMaxW > bestWeight + 0.001) {
+            prIds.add(dayTopWeightSet.id);
+          }
+          if (dayTopE1rmSet && dayMaxE1rm > bestE1rm + 0.05) {
+            prIds.add(dayTopE1rmSet.id);
+          }
+        }
+
+        if (dayMaxW > bestWeight) bestWeight = dayMaxW;
+        if (dayMaxE1rm > bestE1rm) bestE1rm = dayMaxE1rm;
+      }
+    }
+
+    return prIds;
+  }
+
+  function getWorkoutDurationMinutes(daySets) {
+    if (!Array.isArray(daySets) || daySets.length < 2) return null;
+    const times = daySets
+      .map((s) => new Date(s.createdAt).getTime())
+      .filter((t) => Number.isFinite(t));
+    if (times.length < 2) return null;
+    const minTs = Math.min(...times);
+    const maxTs = Math.max(...times);
+    return Math.max(0, Math.round((maxTs - minTs) / 60000));
+  }
+
+  function formatDurationLabel(mins) {
+    if (mins === null || mins === undefined) return '—';
+    if (mins < 1) return '< 1 min';
+    if (mins < 60) return `${mins} min`;
+    const h = Math.floor(mins / 60);
+    const m = mins % 60;
+    return m === 0 ? `${h}h` : `${h}h ${m}m`;
+  }
+
+  function calcDayVolume(daySets) {
+    if (!Array.isArray(daySets) || daySets.length === 0) {
+      return { volume: 0, unit: settings.unit };
+    }
+    const primaryUnit = daySets[daySets.length - 1].unit || settings.unit;
+    let total = 0;
+    for (const s of daySets) {
+      if ((s.unit || 'kg') !== primaryUnit) continue;
+      const w = Number(s.weight);
+      const r = Number(s.reps);
+      if (Number.isFinite(w) && Number.isFinite(r) && w > 0 && r > 0) {
+        total += w * r;
+      }
+    }
+    return { volume: Math.round(total), unit: primaryUnit };
+  }
+
+  function getSevenDayAvgBodyweight(endDateKey, preferredUnit = null) {
+    const startKey = shiftDateKey(endDateKey, -6);
+    const entries = Object.keys(checkins)
+      .filter((dk) => dk >= startKey && dk <= endDateKey)
+      .map((dk) => {
+        const c = checkins[dk];
+        if (!c || c.bodyweight === null || c.bodyweight === '' || !Number.isFinite(Number(c.bodyweight)) || Number(c.bodyweight) <= 0) {
+          return null;
+        }
+        return { date: dk, weight: Number(c.bodyweight), unit: c.bodyweightUnit || settings.unit };
+      })
+      .filter(Boolean);
+    if (entries.length < 2) return null;
+    const unit = preferredUnit || entries[entries.length - 1].unit;
+    const sameUnit = entries.filter((e) => e.unit === unit);
+    if (sameUnit.length < 2) return null;
+    const avg = Math.round((sameUnit.reduce((sum, e) => sum + e.weight, 0) / sameUnit.length) * 10) / 10;
+    return { avg, count: sameUnit.length, unit };
   }
 
   function findMatchingRepTargetForType(tplCfg, setType, todaySameTypeCount = 0) {
@@ -1653,9 +1816,11 @@
   }
 
   // --- Rendering Shared Set Rows ---
-  function renderSetRowHtml(set, indexNumber) {
+  function renderSetRowHtml(set, indexNumber, prIds = null) {
     const meta = SET_TYPE_META[set.setType] || SET_TYPE_META.normal;
     const unit = set.unit || 'kg';
+    const isPR = Boolean(prIds && prIds.has(set.id));
+    const prHtml = isPR ? '<span class="badge badge-pr">🏆 PR</span>' : '';
     const restHtml = set.restTime
       ? `<span class="set-rest-tag">Rest ${escapeHtml(set.restTime)}</span>`
       : '';
@@ -1678,7 +1843,10 @@
           </div>
         </div>
         <div class="set-right">
-          <span class="badge ${meta.badgeClass}">${meta.short}</span>
+          <div class="set-right-badges">
+            ${prHtml}
+            <span class="badge ${meta.badgeClass}">${meta.short}</span>
+          </div>
           <span class="set-time">${formatTime(set.createdAt)}</span>
         </div>
       </div>
@@ -2002,9 +2170,18 @@
     if (nextIdx !== -1 && activePlan.exercises[nextIdx]) {
       planNextBar.classList.remove('hidden');
       planNextBtn.textContent = `Next → ${activePlan.exercises[nextIdx].name}`;
+      planNextBtn.dataset.planAction = 'next';
       planNextBtn.dataset.nextIndex = String(nextIdx);
+      planNextBtn.classList.remove('plan-finish-btn');
+    } else if (doneCount === activePlan.exercises.length && activePlan.exercises.length > 0) {
+      planNextBar.classList.remove('hidden');
+      planNextBtn.textContent = '✓ Finish & Review for Gemini →';
+      planNextBtn.dataset.planAction = 'finish-review';
+      delete planNextBtn.dataset.nextIndex;
+      planNextBtn.classList.add('plan-finish-btn');
     } else {
       planNextBar.classList.add('hidden');
+      planNextBtn.classList.remove('plan-finish-btn');
     }
   }
 
@@ -3094,6 +3271,10 @@
     saveTodayTemplateBtn.textContent = todayName ? 'Edit Name / Save' : 'Name & Save';
 
     if (todaySets.length === 0) {
+      if (todayStatsStrip) {
+        todayStatsStrip.classList.add('hidden');
+        todayStatsStrip.innerHTML = '';
+      }
       todayList.innerHTML = `
         <div class="empty-state">
           <div class="empty-title">No sets logged today</div>
@@ -3103,10 +3284,32 @@
       return;
     }
 
+    if (todayStatsStrip) {
+      const volInfo = calcDayVolume(todaySets);
+      const durMins = getWorkoutDurationMinutes(todaySets);
+      const durText = durMins !== null ? formatDurationLabel(durMins) : 'Just started';
+      todayStatsStrip.innerHTML = `
+        <div class="today-stat-pill">
+          <span class="today-stat-val">${todaySets.length}</span>
+          <span class="today-stat-lbl">${topCount > 0 ? `Sets (${topCount} Top)` : 'Total Sets'}</span>
+        </div>
+        <div class="today-stat-pill">
+          <span class="today-stat-val">${volInfo.volume.toLocaleString()} ${escapeHtml(volInfo.unit)}</span>
+          <span class="today-stat-lbl">Volume</span>
+        </div>
+        <div class="today-stat-pill">
+          <span class="today-stat-val">${escapeHtml(durText)}</span>
+          <span class="today-stat-lbl">Duration</span>
+        </div>
+      `;
+      todayStatsStrip.classList.remove('hidden');
+    }
+
+    const prIds = computePRSetIds();
     const groups = groupSetsByWorkout(todaySets);
     todayList.innerHTML = groups
       .map((g) => {
-        const rows = g.sets.map((s, idx) => renderSetRowHtml(s, idx + 1)).join('');
+        const rows = g.sets.map((s, idx) => renderSetRowHtml(s, idx + 1, prIds)).join('');
         return `
           <article class="workout-card">
             <div class="workout-card-header">
@@ -3527,8 +3730,11 @@
       lines.push(`- Training Goal: ${settings.goal}`);
     }
 
-    // Body weight & check-in details
-    if (Number.isFinite(Number(ci.bodyweight)) && ci.bodyweight !== null && ci.bodyweight !== '') {
+    // Body weight & 7-day rolling average
+    const hasTodayBw = Number.isFinite(Number(ci.bodyweight)) && ci.bodyweight !== null && ci.bodyweight !== '';
+    const avg7Info = getSevenDayAvgBodyweight(dateKey, hasTodayBw ? ci.bodyweightUnit || settings.unit : null);
+
+    if (hasTodayBw) {
       const bwVal = Number(ci.bodyweight);
       const bwUnit = ci.bodyweightUnit || settings.unit;
       let deltaText = '';
@@ -3539,11 +3745,33 @@
           ? `（對比上次 ${prevBw.date} 的 ${formatWeight(prevBw.weight)} ${bwUnit}：${sign}${diff} ${bwUnit}）`
           : ` (vs ${formatWeight(prevBw.weight)} ${bwUnit} on ${prevBw.date}: ${sign}${diff} ${bwUnit})`;
       }
+      const avg7Text = avg7Info
+        ? isZh
+          ? `｜近 7 日均重：${formatWeight(avg7Info.avg)} ${avg7Info.unit}（${avg7Info.count} 筆）`
+          : ` | 7D Avg: ${formatWeight(avg7Info.avg)} ${avg7Info.unit} (${avg7Info.count} weigh-ins)`
+        : '';
       lines.push(
         isZh
-          ? `- 早晨空腹體重（未進食未喝水）：${formatWeight(bwVal)} ${bwUnit}${deltaText}`
-          : `- Morning Fasted Weight (before food/drink): ${formatWeight(bwVal)} ${bwUnit}${deltaText}`
+          ? `- 早晨空腹體重（未進食未喝水）：${formatWeight(bwVal)} ${bwUnit}${deltaText}${avg7Text}`
+          : `- Morning Fasted Weight (before food/drink): ${formatWeight(bwVal)} ${bwUnit}${deltaText}${avg7Text}`
       );
+    } else if (avg7Info) {
+      lines.push(
+        isZh
+          ? `- 近 7 日平均空腹體重：${formatWeight(avg7Info.avg)} ${avg7Info.unit}（${avg7Info.count} 筆）`
+          : `- 7-Day Avg Fasted Weight: ${formatWeight(avg7Info.avg)} ${avg7Info.unit} (${avg7Info.count} weigh-ins)`
+      );
+    }
+
+    if (!isRest && daySets.length >= 2) {
+      const durMins = getWorkoutDurationMinutes(daySets);
+      if (durMins !== null && durMins >= 1) {
+        lines.push(
+          isZh
+            ? `- 實際訓練時長：約 ${formatDurationLabel(durMins)}（共 ${daySets.length} 組）`
+            : `- Workout Duration: ~${formatDurationLabel(durMins)} (${daySets.length} sets)`
+        );
+      }
     }
 
     if (!isRest && ci.caffeine) {
@@ -3597,7 +3825,10 @@
         const comparisons = [];
         exOrder.forEach((key, idx) => {
           const grp = exMap.get(key);
-          lines.push(`${idx + 1}. ${grp.name} (${grp.sets.length} sets)`);
+          const tplCfg = findTemplateExerciseConfigForRoutine(key, dayName);
+          const targetTxt = tplCfg ? formatExerciseTargetPlainText(tplCfg) : '';
+          const targetPart = targetTxt ? ` | Target: ${targetTxt}` : '';
+          lines.push(`${idx + 1}. ${grp.name} (${grp.sets.length} sets${targetPart})`);
           grp.sets.forEach((s, sIdx) => {
             const typeLabel = (SET_TYPE_META[s.setType] || SET_TYPE_META.normal).label;
             const restPart = s.restTime ? ` | Rest: ${s.restTime}` : '';
@@ -4265,6 +4496,7 @@
     }
 
     const sortedDays = Array.from(dayMap.keys()).sort((a, b) => b.localeCompare(a));
+    const prIds = computePRSetIds();
 
     historyList.innerHTML = sortedDays
       .map((dateKey, dayIdx) => {
@@ -4280,7 +4512,7 @@
         const cardsHtml = isExpanded
           ? groups
               .map((g) => {
-                const rows = g.sets.map((s, idx) => renderSetRowHtml(s, idx + 1)).join('');
+                const rows = g.sets.map((s, idx) => renderSetRowHtml(s, idx + 1, prIds)).join('');
                 return `
                   <article class="workout-card">
                     <div class="workout-card-header">
@@ -4473,6 +4705,7 @@
       byDay.get(s.date).push(s);
     }
     const dayKeys = Array.from(byDay.keys()).sort((a, b) => b.localeCompare(a));
+    const prIds = computePRSetIds();
 
     entriesEl.innerHTML = dayKeys
       .map((dk) => {
@@ -4486,7 +4719,7 @@
               <span class="section-meta">${daySets.length} ${daySets.length === 1 ? 'set' : 'sets'}</span>
             </div>
             <div class="set-list">
-              ${daySets.map((s, idx) => renderSetRowHtml(s, idx + 1)).join('')}
+              ${daySets.map((s, idx) => renderSetRowHtml(s, idx + 1, prIds)).join('')}
             </div>
           </article>
         `;
@@ -5110,9 +5343,11 @@
     renderLogView();
 
     const typeLabel = SET_TYPE_META[loggedType].label;
+    const isNewPR = computePRSetIds().has(newSet.id);
+    const prPrefix = isNewPR ? '🏆 NEW PR! · ' : '';
     const undoSetId = newSet.id;
     const prevRemark = remark;
-    showToast(`${typeLabel} · ${formatWeight(weight)}${settings.unit} × ${reps}${nextSetNotice}`, {
+    showToast(`${prPrefix}${typeLabel} · ${formatWeight(weight)}${settings.unit} × ${reps}${nextSetNotice}`, {
       duration: 3600,
       actionLabel: 'Undo',
       onAction: () => {
@@ -6266,6 +6501,14 @@
     }
     exitPlanBtn.addEventListener('click', exitActivePlan);
     planNextBtn.addEventListener('click', () => {
+      if (planNextBtn.dataset.planAction === 'finish-review') {
+        reviewScope = 'day';
+        reviewDateKey = getTodayKey();
+        switchTab('review');
+        window.scrollTo({ top: 0, behavior: 'smooth' });
+        showToast('Workout complete! Ready for Gemini review');
+        return;
+      }
       const nextIdx = parseInt(planNextBtn.dataset.nextIndex, 10);
       if (Number.isInteger(nextIdx)) {
         selectPlanExercise(nextIdx, true);

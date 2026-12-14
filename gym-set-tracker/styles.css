@@ -3417,6 +3417,67 @@ body {
   margin-top: 2px;
 }
 
+/* v2.22 Live PR Badge, Today Stats Strip & Finish Workout CTA */
+.set-right-badges {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.badge-pr {
+  background: rgba(250, 204, 21, 0.16);
+  color: #facc15;
+  border-color: rgba(250, 204, 21, 0.48);
+  letter-spacing: 0.04em;
+}
+
+.today-stats-strip {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin-bottom: 12px;
+}
+
+.today-stat-pill {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 9px 10px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  text-align: center;
+}
+
+.today-stat-val {
+  font-size: 15px;
+  font-weight: 800;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}
+
+.today-stat-lbl {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+}
+
+.plan-finish-btn {
+  background: rgba(34, 197, 94, 0.16) !important;
+  border-color: rgba(34, 197, 94, 0.48) !important;
+  color: #4ade80 !important;
+  font-weight: 700;
+}
+
+.plan-finish-btn:active {
+  background: #22c55e !important;
+  color: #000000 !important;
+}
+
 .hidden {
   display: none !important;
 }
