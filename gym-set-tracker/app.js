@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = 'v2.24';
+  const APP_VERSION = 'v2.25';
   const STORAGE_KEY = 'ironlog_sets_v1';
   const SETTINGS_KEY = 'ironlog_settings_v1';
   const TEMPLATES_KEY = 'ironlog_templates_v1';

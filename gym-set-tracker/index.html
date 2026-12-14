@@ -15,7 +15,7 @@
   <link rel="manifest" href="manifest.json" />
   <link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180.png" />
   <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png" />
-  <link rel="stylesheet" href="styles.css?v=2.24" />
+  <link rel="stylesheet" href="styles.css?v=2.25" />
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -24,7 +24,7 @@
       <div class="header-left">
         <div class="title-row">
           <h1 class="app-title" id="header-title">Today</h1>
-          <span class="version-badge" id="app-version-badge">v2.24</span>
+          <span class="version-badge" id="app-version-badge">v2.25</span>
         </div>
         <p class="app-subtitle" id="header-subtitle"></p>
       </div>
@@ -363,6 +363,7 @@
             <div class="field-group">
               <span class="field-label">Pre-Workout Carbs</span>
               <div class="option-pills" data-checkin-field="carbs">
+                <button type="button" class="opt-pill" data-val="None">None</button>
                 <button type="button" class="opt-pill" data-val="Fasted">Fasted</button>
                 <button type="button" class="opt-pill" data-val="Light Carbs">Light Carbs</button>
                 <button type="button" class="opt-pill" data-val="Full Meal">Full Meal</button>
@@ -966,7 +967,7 @@
         <div class="setting-row">
           <div>
             <div class="setting-label">App Updates</div>
-            <div class="setting-desc">Current version: <span id="settings-version-inline">v2.24</span></div>
+            <div class="setting-desc">Current version: <span id="settings-version-inline">v2.25</span></div>
           </div>
           <button type="button" id="check-update-btn" class="secondary-btn">Check Now</button>
         </div>
@@ -1019,7 +1020,7 @@
           <button type="button" id="clear-all-btn" class="danger-btn small">Clear</button>
         </div>
       </div>
-      <p class="storage-note">IronLog <span id="settings-version-text">v2.24</span> · Stored privately on your iPhone, 100% offline.</p>
+      <p class="storage-note">IronLog <span id="settings-version-text">v2.25</span> · Stored privately on your iPhone, 100% offline.</p>
     </div>
   </div>
 
@@ -1035,6 +1036,6 @@
   <!-- Toast Notification -->
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="app.js?v=2.24"></script>
+  <script src="app.js?v=2.25"></script>
 </body>
 </html>
