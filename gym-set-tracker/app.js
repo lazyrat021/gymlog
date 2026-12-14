@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = 'v2.23';
+  const APP_VERSION = 'v2.24';
   const STORAGE_KEY = 'ironlog_sets_v1';
   const SETTINGS_KEY = 'ironlog_settings_v1';
   const TEMPLATES_KEY = 'ironlog_templates_v1';
@@ -158,6 +158,9 @@
   const todayDayCustomInput = document.getElementById('today-day-custom-input');
   const todayStatsStrip = document.getElementById('today-stats-strip');
   const todayList = document.getElementById('today-list');
+  const finishWorkoutBar = document.getElementById('finish-workout-bar');
+  const finishWorkoutBtn = document.getElementById('finish-workout-btn');
+  const finishWorkoutMeta = document.getElementById('finish-workout-meta');
   const saveTodayTemplateBtn = document.getElementById('save-today-template-btn');
 
   const activePlanCard = document.getElementById('active-plan-card');
@@ -2050,6 +2053,29 @@
     showToast('Exited routine');
   }
 
+  function finishTodayWorkout() {
+    if (activePlan) {
+      activePlan = null;
+      isActivePlanCollapsed = false;
+      saveActivePlan();
+    }
+
+    userClearedWorkout = false;
+    workoutInput.value = '';
+    weightInput.value = '';
+    repsInput.value = '';
+    remarkInput.value = '';
+    setFormRestTime('');
+    syncRemarkChipHighlights(remarkInput, remarkQuickChips);
+    updateLogExtrasSummary();
+
+    reviewScope = 'day';
+    reviewDateKey = getTodayKey();
+    switchTab('review');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+    showToast('Workout finished! Ready for Gemini review');
+  }
+
   function toggleManualExerciseDone(workoutName) {
     if (!activePlan) return;
     const key = workoutName.toLowerCase();
@@ -3310,6 +3336,9 @@
         todayStatsStrip.classList.add('hidden');
         todayStatsStrip.innerHTML = '';
       }
+      if (finishWorkoutBar) {
+        finishWorkoutBar.classList.add('hidden');
+      }
       todayList.innerHTML = `
         <div class="empty-state">
           <div class="empty-title">No sets logged today</div>
@@ -3319,9 +3348,9 @@
       return;
     }
 
+    const durMins = getWorkoutDurationMinutes(todaySets);
     if (todayStatsStrip) {
       const volInfo = calcDayVolume(todaySets);
-      const durMins = getWorkoutDurationMinutes(todaySets);
       const durText = durMins !== null ? formatDurationLabel(durMins) : 'Just started';
       todayStatsStrip.innerHTML = `
         <div class="today-stat-pill">
@@ -3338,6 +3367,14 @@
         </div>
       `;
       todayStatsStrip.classList.remove('hidden');
+    }
+
+    if (finishWorkoutBar) {
+      finishWorkoutBar.classList.remove('hidden');
+      if (finishWorkoutMeta) {
+        const durPart = durMins !== null && durMins >= 1 ? ` · ${formatDurationLabel(durMins)}` : '';
+        finishWorkoutMeta.textContent = `${todaySets.length} ${todaySets.length === 1 ? 'set' : 'sets'}${durPart} · Opens Daily Review for Gemini`;
+      }
     }
 
     const prIds = computePRSetIds();
@@ -6537,13 +6574,12 @@
       });
     }
     exitPlanBtn.addEventListener('click', exitActivePlan);
+    if (finishWorkoutBtn) {
+      finishWorkoutBtn.addEventListener('click', finishTodayWorkout);
+    }
     planNextBtn.addEventListener('click', () => {
       if (planNextBtn.dataset.planAction === 'finish-review') {
-        reviewScope = 'day';
-        reviewDateKey = getTodayKey();
-        switchTab('review');
-        window.scrollTo({ top: 0, behavior: 'smooth' });
-        showToast('Workout complete! Ready for Gemini review');
+        finishTodayWorkout();
         return;
       }
       const nextIdx = parseInt(planNextBtn.dataset.nextIndex, 10);
