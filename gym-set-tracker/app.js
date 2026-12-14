@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = 'v2.20';
+  const APP_VERSION = 'v2.21';
   const STORAGE_KEY = 'ironlog_sets_v1';
   const SETTINGS_KEY = 'ironlog_settings_v1';
   const TEMPLATES_KEY = 'ironlog_templates_v1';
@@ -88,7 +88,12 @@
   let editRestTime = '';
   let historyFilterType = 'all';
   let historySearchQuery = '';
+  let historyExpandedDates = new Set();
+  let historyCollapsedRecent = new Set();
+  let isActivePlanCollapsed = false;
+  let isLogExtrasExpanded = false;
   let toastTimer = null;
+  let toastActionHandler = null;
   let swRegistration = null;
   let isReloadingForUpdate = false;
   let lastUpdateCheckAt = 0;
@@ -136,6 +141,10 @@
   const restTimePills = document.getElementById('rest-time-pills');
   const remarkInput = document.getElementById('remark-input');
   const remarkQuickChips = document.getElementById('remark-quick-chips');
+  const logExtrasToggle = document.getElementById('log-extras-toggle');
+  const logExtrasSummary = document.getElementById('log-extras-summary');
+  const logExtrasChevron = document.getElementById('log-extras-chevron');
+  const logExtrasPanel = document.getElementById('log-extras-panel');
   const todaySummaryMeta = document.getElementById('today-summary-meta');
   const todayDayNamePill = document.getElementById('today-day-name-pill');
   const todayDayPicker = document.getElementById('today-day-picker');
@@ -151,6 +160,8 @@
   const activePlanCard = document.getElementById('active-plan-card');
   const activePlanName = document.getElementById('active-plan-name');
   const activePlanProgress = document.getElementById('active-plan-progress');
+  const togglePlanCollapseBtn = document.getElementById('toggle-plan-collapse-btn');
+  const activePlanCompact = document.getElementById('active-plan-compact');
   const activePlanList = document.getElementById('active-plan-list');
   const exitPlanBtn = document.getElementById('exit-plan-btn');
   const planNextBar = document.getElementById('plan-next-bar');
@@ -959,13 +970,32 @@
     return name.trim().replace(/\s+/g, ' ');
   }
 
-  function showToast(message) {
-    toastEl.textContent = message;
+  function showToast(message, options = {}) {
+    const actionLabel = options && typeof options.actionLabel === 'string' ? options.actionLabel : '';
+    const onAction = options && typeof options.onAction === 'function' ? options.onAction : null;
+    const duration =
+      options && Number.isFinite(options.duration)
+        ? options.duration
+        : actionLabel && onAction
+          ? 3600
+          : 1800;
+
+    toastActionHandler = actionLabel && onAction ? onAction : null;
+
+    if (actionLabel && onAction) {
+      toastEl.innerHTML = `<span class="toast-msg">${escapeHtml(message)}</span><button type="button" class="toast-action-btn" data-toast-action="1">${escapeHtml(actionLabel)}</button>`;
+      toastEl.classList.add('has-action');
+    } else {
+      toastEl.textContent = message;
+      toastEl.classList.remove('has-action');
+    }
+
     toastEl.classList.add('show');
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => {
-      toastEl.classList.remove('show');
-    }, 1800);
+      toastEl.classList.remove('show', 'has-action');
+      toastActionHandler = null;
+    }, duration);
   }
 
   function getUniqueWorkouts() {
@@ -1216,14 +1246,23 @@
       .filter((s) => s.date === targetDate)
       .sort((a, b) => new Date(a.createdAt) - new Date(b.createdAt));
 
-    const summary = sessionSets
-      .slice(0, 5)
+    const chipsHtml = sessionSets
+      .slice(0, 6)
       .map((s) => {
-        const tag = s.setType === 'top' ? 'Top ' : s.setType === 'backoff' ? 'Backoff ' : '';
-        return `${tag}${formatWeight(s.weight)}${escapeHtml(s.unit || 'kg')}×${s.reps}`;
+        const st = s.setType === 'top' || s.setType === 'backoff' ? s.setType : 'normal';
+        const tagHtml =
+          st === 'top'
+            ? '<span class="last-set-chip-tag">Top</span>'
+            : st === 'backoff'
+              ? '<span class="last-set-chip-tag">BO</span>'
+              : '';
+        return `<span class="last-set-chip chip-${st}">${tagHtml}<span>${formatWeight(s.weight)}${escapeHtml(s.unit || 'kg')} × ${s.reps}</span></span>`;
       })
-      .join(' · ');
-    const moreText = sessionSets.length > 5 ? ` +${sessionSets.length - 5}` : '';
+      .join('');
+    const moreHtml =
+      sessionSets.length > 6
+        ? `<span class="last-set-more">+${sessionSets.length - 6} more</span>`
+        : '';
 
     const remarks = sessionSets.map((s) => (s.remark || '').trim()).filter(Boolean);
     const latestRemark = remarks.length > 0 ? remarks[remarks.length - 1] : '';
@@ -1237,21 +1276,25 @@
           : '';
         overloadHtml = `
           ${hitHtml}
-          <div class="overload-row">
-            <span class="overload-text">
-              Target (${escapeHtml(rec.label)}): ${formatWeight(rec.weight)} ${escapeHtml(rec.unit)} × ${rec.reps}
-              <span class="overload-delta">(${escapeHtml(rec.deltaLabel)})</span>
-            </span>
+          <div class="overload-box">
+            <div class="overload-info">
+              <span class="overload-label">Target · ${escapeHtml(rec.label)}</span>
+              <div class="overload-metric-row">
+                <span class="overload-metric">${formatWeight(rec.weight)} ${escapeHtml(rec.unit)} × ${rec.reps}</span>
+                <span class="overload-delta-pill">${escapeHtml(rec.deltaLabel)}</span>
+              </div>
+            </div>
             <button type="button" class="overload-apply-btn" data-apply-weight="${formatWeight(rec.weight)}" data-apply-reps="${rec.reps}">Apply</button>
           </div>
         `;
       }
     }
 
-    const labelText = isPrevDay ? `Last (${formatShortDate(targetDate)}):` : 'Earlier today:';
+    const labelText = isPrevDay ? `Last (${formatShortDate(targetDate)})` : 'Earlier today';
     lastSessionHint.innerHTML = `
       ${planProgressHtml}
-      <div class="last-session-line"><span class="last-session-label">${labelText}</span>${summary}${moreText}</div>
+      <div class="last-session-head"><span class="last-session-label">${labelText}</span></div>
+      <div class="last-session-chips">${chipsHtml}${moreHtml}</div>
       ${latestRemark ? `<div class="last-session-note">Note: ${escapeHtml(latestRemark)}</div>` : ''}
       ${overloadHtml}
     `;
@@ -1332,12 +1375,40 @@
     });
   }
 
+  function updateLogExtrasSummary() {
+    if (!logExtrasToggle || !logExtrasSummary) return;
+    const parts = [];
+    if (selectedRestTime) parts.push(`Rest ${selectedRestTime}`);
+    const remarkVal = remarkInput ? remarkInput.value.trim() : '';
+    if (remarkVal) parts.push(remarkVal);
+
+    if (parts.length > 0) {
+      logExtrasSummary.textContent = parts.join(' · ');
+      logExtrasToggle.classList.add('has-values');
+    } else {
+      logExtrasSummary.textContent = 'Optional';
+      logExtrasToggle.classList.remove('has-values');
+    }
+  }
+
+  function setLogExtrasExpanded(expanded) {
+    isLogExtrasExpanded = Boolean(expanded);
+    if (logExtrasPanel) {
+      logExtrasPanel.classList.toggle('hidden', !isLogExtrasExpanded);
+    }
+    if (logExtrasToggle) {
+      logExtrasToggle.setAttribute('aria-expanded', String(isLogExtrasExpanded));
+    }
+  }
+
   function setFormRestTime(val) {
     selectedRestTime = val || '';
-    if (!restTimePills) return;
-    restTimePills.querySelectorAll('.opt-pill').forEach((btn) => {
-      btn.classList.toggle('selected', btn.dataset.rest === selectedRestTime);
-    });
+    if (restTimePills) {
+      restTimePills.querySelectorAll('.opt-pill').forEach((btn) => {
+        btn.classList.toggle('selected', btn.dataset.rest === selectedRestTime);
+      });
+    }
+    updateLogExtrasSummary();
   }
 
   function setEditRestTime(val) {
@@ -1381,6 +1452,7 @@
 
     inputEl.value = tokens.join(', ');
     syncRemarkChipHighlights(inputEl, chipsContainer);
+    if (inputEl === remarkInput) updateLogExtrasSummary();
   }
 
   // --- Rename / Merge Exercise Tool ---
@@ -1689,6 +1761,7 @@
     workoutInput.value = workoutName;
     remarkInput.value = '';
     syncRemarkChipHighlights(remarkInput, remarkQuickChips);
+    updateLogExtrasSummary();
 
     const planProg = getExercisePlanProgress(entry);
     const plannedNextType =
@@ -1777,6 +1850,7 @@
   function exitActivePlan() {
     const exitedName = activePlan ? activePlan.name : '';
     activePlan = null;
+    isActivePlanCollapsed = false;
     saveActivePlan();
 
     // If no sets were logged today and today's label came from this exited routine, clear it cleanly
@@ -1892,6 +1966,37 @@
       .join('');
 
     activePlanProgress.textContent = `${doneCount} / ${activePlan.exercises.length}`;
+
+    activePlanCard.classList.toggle('collapsed', isActivePlanCollapsed);
+    if (togglePlanCollapseBtn) {
+      togglePlanCollapseBtn.textContent = isActivePlanCollapsed ? 'List ▾' : 'Hide ▴';
+      togglePlanCollapseBtn.setAttribute('aria-expanded', String(!isActivePlanCollapsed));
+    }
+    if (activePlanCompact) {
+      if (isActivePlanCollapsed) {
+        const curEx =
+          activePlan.exercises.find((e) => e.name.toLowerCase() === currentTyped) ||
+          activePlan.exercises[activePlan.activeIndex] ||
+          activePlan.exercises[0];
+        const curProg = curEx ? getExercisePlanProgress(curEx) : null;
+        const curCountText = curProg && curProg.hasExplicitPlan
+          ? `${curProg.loggedCount}/${curProg.totalPlanned} sets`
+          : curEx
+            ? `${getTodaySetCountForWorkout(curEx.name)} sets`
+            : '';
+        const pct = Math.round((doneCount / activePlan.exercises.length) * 100);
+        activePlanCompact.innerHTML = `
+          <div class="plan-compact-top">
+            <span class="plan-compact-now"><span class="plan-compact-now-label">Now</span>${escapeHtml(curEx ? curEx.name : activePlan.name)}</span>
+            <span class="plan-compact-count">${escapeHtml(curCountText)}</span>
+          </div>
+          <div class="plan-compact-track"><div class="plan-compact-fill" style="width:${pct}%"></div></div>
+        `;
+        activePlanCompact.classList.remove('hidden');
+      } else {
+        activePlanCompact.classList.add('hidden');
+      }
+    }
 
     const nextIdx = getNextUnfinishedExerciseIndex();
     if (nextIdx !== -1 && activePlan.exercises[nextIdx]) {
@@ -4162,23 +4267,35 @@
     const sortedDays = Array.from(dayMap.keys()).sort((a, b) => b.localeCompare(a));
 
     historyList.innerHTML = sortedDays
-      .map((dateKey) => {
+      .map((dateKey, dayIdx) => {
         const daySets = dayMap.get(dateKey);
         const groups = groupSetsByWorkout(daySets);
-        const cardsHtml = groups
-          .map((g) => {
-            const rows = g.sets.map((s, idx) => renderSetRowHtml(s, idx + 1)).join('');
-            return `
-              <article class="workout-card">
-                <div class="workout-card-header">
-                  <h3 class="workout-name-title">${escapeHtml(g.name)}</h3>
-                  <span class="section-meta">${g.sets.length} ${g.sets.length === 1 ? 'set' : 'sets'}</span>
-                </div>
-                <div class="set-list">${rows}</div>
-              </article>
-            `;
-          })
-          .join('');
+        const isDefaultRecent = dayIdx < 2;
+        const isExpanded = q
+          ? true
+          : isDefaultRecent
+            ? !historyCollapsedRecent.has(dateKey)
+            : historyExpandedDates.has(dateKey);
+
+        const cardsHtml = isExpanded
+          ? groups
+              .map((g) => {
+                const rows = g.sets.map((s, idx) => renderSetRowHtml(s, idx + 1)).join('');
+                return `
+                  <article class="workout-card">
+                    <div class="workout-card-header">
+                      <h3 class="workout-name-title">${escapeHtml(g.name)}</h3>
+                      <span class="section-meta">${g.sets.length} ${g.sets.length === 1 ? 'set' : 'sets'}</span>
+                    </div>
+                    <div class="set-list">${rows}</div>
+                  </article>
+                `;
+              })
+              .join('')
+          : '';
+
+        const orderedNames = [...groups].reverse().map((g) => g.name);
+        const previewText = orderedNames.join(' · ');
 
         const dayName = dayNames[dateKey];
         const dayColorStyle = dayName ? getColorStyleVars(getColorForWorkoutDayName(dayName).id) : '';
@@ -4210,12 +4327,16 @@
         }
 
         return `
-          <div class="day-group">
-            <div class="day-section-header">
-              <div class="day-header-left">
-                <span class="day-label">${escapeHtml(formatDisplayDate(dateKey))}</span>
-                ${dayNameBadge}
-                <span class="section-meta">${daySets.length} ${daySets.length === 1 ? 'set' : 'sets'}</span>
+          <div class="day-group ${isExpanded ? 'expanded' : ''}">
+            <div class="day-summary-toggle" data-toggle-history-day="${escapeHtml(dateKey)}" data-is-recent="${isDefaultRecent ? '1' : '0'}" role="button" tabindex="0" aria-expanded="${isExpanded}">
+              <div class="day-summary-left">
+                <div class="day-summary-title-row">
+                  <span class="day-chevron" aria-hidden="true">▸</span>
+                  <span class="day-label">${escapeHtml(formatDisplayDate(dateKey))}</span>
+                  ${dayNameBadge}
+                  <span class="section-meta">${daySets.length} ${daySets.length === 1 ? 'set' : 'sets'}</span>
+                </div>
+                <div class="day-collapsed-preview">${escapeHtml(previewText)}</div>
               </div>
               <div class="day-header-actions">
                 <button type="button" class="mini-action-btn" data-save-date="${escapeHtml(dateKey)}">${dayName ? 'Rename' : 'Name'}</button>
@@ -4223,7 +4344,7 @@
               </div>
             </div>
             ${checkinStripHtml}
-            <div class="workout-groups">${cardsHtml}</div>
+            <div class="workout-groups day-sets-collapse ${isExpanded ? '' : 'hidden'}">${cardsHtml}</div>
           </div>
         `;
       })
@@ -4984,11 +5105,31 @@
     // Keep workout, weight, and reps populated for fast consecutive set logging; clear remark
     remarkInput.value = '';
     syncRemarkChipHighlights(remarkInput, remarkQuickChips);
+    updateLogExtrasSummary();
     updateHeader();
     renderLogView();
 
     const typeLabel = SET_TYPE_META[loggedType].label;
-    showToast(`${typeLabel} logged · ${formatWeight(weight)}${settings.unit} × ${reps}${nextSetNotice}`);
+    const undoSetId = newSet.id;
+    const prevRemark = remark;
+    showToast(`${typeLabel} · ${formatWeight(weight)}${settings.unit} × ${reps}${nextSetNotice}`, {
+      duration: 3600,
+      actionLabel: 'Undo',
+      onAction: () => {
+        const beforeLen = sets.length;
+        sets = sets.filter((s) => s.id !== undoSetId);
+        if (sets.length === beforeLen) return;
+        saveSets();
+        setFormType(loggedType);
+        if (prevRemark) {
+          remarkInput.value = prevRemark;
+          syncRemarkChipHighlights(remarkInput, remarkQuickChips);
+          updateLogExtrasSummary();
+        }
+        refreshActiveView();
+        showToast(`Undid ${workout} set`);
+      }
+    });
   }
 
   function openEditModal(setId) {
@@ -5662,9 +5803,26 @@
         toggleRemarkTag(remarkInput, remarkQuickChips, chip.dataset.remarkTag);
       });
     }
-    remarkInput.addEventListener('input', () =>
-      syncRemarkChipHighlights(remarkInput, remarkQuickChips)
-    );
+    remarkInput.addEventListener('input', () => {
+      syncRemarkChipHighlights(remarkInput, remarkQuickChips);
+      updateLogExtrasSummary();
+    });
+    if (logExtrasToggle) {
+      logExtrasToggle.addEventListener('click', () => {
+        setLogExtrasExpanded(!isLogExtrasExpanded);
+      });
+    }
+    if (toastEl) {
+      toastEl.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-toast-action]');
+        if (!btn || typeof toastActionHandler !== 'function') return;
+        const fn = toastActionHandler;
+        toastActionHandler = null;
+        clearTimeout(toastTimer);
+        toastEl.classList.remove('show', 'has-action');
+        fn();
+      });
+    }
     if (editRemarkQuickChips) {
       editRemarkQuickChips.addEventListener('click', (e) => {
         const chip = e.target.closest('[data-remark-tag]');
@@ -6094,6 +6252,18 @@
     });
 
     // Active Plan controls
+    if (togglePlanCollapseBtn) {
+      togglePlanCollapseBtn.addEventListener('click', () => {
+        isActivePlanCollapsed = !isActivePlanCollapsed;
+        renderActivePlan();
+      });
+    }
+    if (activePlanCompact) {
+      activePlanCompact.addEventListener('click', () => {
+        isActivePlanCollapsed = false;
+        renderActivePlan();
+      });
+    }
     exitPlanBtn.addEventListener('click', exitActivePlan);
     planNextBtn.addEventListener('click', () => {
       const nextIdx = parseInt(planNextBtn.dataset.nextIndex, 10);
@@ -6118,6 +6288,21 @@
 
     // Click delegation for Set rows, Quick "+ Set", Templates & History Follow/Save
     document.querySelector('.main-content').addEventListener('click', (e) => {
+      const historyToggle = e.target.closest('[data-toggle-history-day]');
+      if (historyToggle && !e.target.closest('button')) {
+        const dk = historyToggle.dataset.toggleHistoryDay;
+        const isRecent = historyToggle.dataset.isRecent === '1';
+        if (isRecent) {
+          if (historyCollapsedRecent.has(dk)) historyCollapsedRecent.delete(dk);
+          else historyCollapsedRecent.add(dk);
+        } else {
+          if (historyExpandedDates.has(dk)) historyExpandedDates.delete(dk);
+          else historyExpandedDates.add(dk);
+        }
+        renderHistoryView();
+        return;
+      }
+
       const openReviewBtn = e.target.closest('[data-open-review-date]');
       if (openReviewBtn) {
         e.stopPropagation();

@@ -15,7 +15,7 @@
   <link rel="manifest" href="manifest.json" />
   <link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180.png" />
   <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png" />
-  <link rel="stylesheet" href="styles.css?v=2.20" />
+  <link rel="stylesheet" href="styles.css?v=2.21" />
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -24,7 +24,7 @@
       <div class="header-left">
         <div class="title-row">
           <h1 class="app-title" id="header-title">Today</h1>
-          <span class="version-badge" id="app-version-badge">v2.20</span>
+          <span class="version-badge" id="app-version-badge">v2.21</span>
         </div>
         <p class="app-subtitle" id="header-subtitle"></p>
       </div>
@@ -79,10 +79,11 @@
             </div>
             <div class="plan-header-actions">
               <span class="plan-progress" id="active-plan-progress">0 / 0</span>
+              <button type="button" id="toggle-plan-collapse-btn" class="plan-collapse-btn" aria-expanded="true" title="Collapse or expand routine list">Hide ▴</button>
               <button type="button" id="exit-plan-btn" class="text-btn">Exit</button>
             </div>
           </div>
-          <p class="plan-hint">Tap an exercise to select it below — log as many sets as you want and change anything freely.</p>
+          <div id="active-plan-compact" class="plan-compact-bar hidden" role="button" tabindex="0" aria-label="Expand routine checklist"></div>
           <div id="active-plan-list" class="plan-list"></div>
           <div id="plan-next-bar" class="plan-next-bar hidden">
             <button type="button" id="plan-next-btn" class="secondary-btn small full-width">Next Exercise →</button>
@@ -175,34 +176,46 @@
             <div class="backoff-calc-pills" id="backoff-calc-pills"></div>
           </div>
 
-          <div class="field-group">
-            <span class="field-label">Rest Time <span class="optional-tag">optional</span></span>
-            <div class="option-pills rest-pills" id="rest-time-pills">
-              <button type="button" class="opt-pill" data-rest="1m">1 min</button>
-              <button type="button" class="opt-pill" data-rest="1m 30s">1 min 30s</button>
-              <button type="button" class="opt-pill" data-rest="2m">2 min</button>
-            </div>
-          </div>
+          <!-- Collapsible Optional Rest Time & Remark -->
+          <div class="form-extras-wrap">
+            <button type="button" id="log-extras-toggle" class="form-extras-toggle" aria-expanded="false">
+              <span class="form-extras-title">Rest &amp; Remark</span>
+              <span class="form-extras-right">
+                <span id="log-extras-summary" class="form-extras-summary">Optional</span>
+                <span id="log-extras-chevron" class="form-extras-chevron">▾</span>
+              </span>
+            </button>
+            <div id="log-extras-panel" class="form-extras-panel hidden">
+              <div class="field-group">
+                <span class="field-label">Rest Time <span class="optional-tag">optional</span></span>
+                <div class="option-pills rest-pills" id="rest-time-pills">
+                  <button type="button" class="opt-pill" data-rest="1m">1 min</button>
+                  <button type="button" class="opt-pill" data-rest="1m 30s">1 min 30s</button>
+                  <button type="button" class="opt-pill" data-rest="2m">2 min</button>
+                </div>
+              </div>
 
-          <div class="field-group">
-            <label for="remark-input" class="field-label">Remark <span class="optional-tag">optional</span></label>
-            <input
-              type="text"
-              id="remark-input"
-              class="text-input"
-              placeholder="e.g. RPE 9, paused, felt strong"
-              maxlength="160"
-              enterkeyhint="done"
-            />
-            <div id="remark-quick-chips" class="chip-row" aria-label="Quick remark tags">
-              <button type="button" class="chip" data-remark-tag="RPE 7">RPE 7</button>
-              <button type="button" class="chip" data-remark-tag="RPE 8">RPE 8</button>
-              <button type="button" class="chip" data-remark-tag="RPE 9">RPE 9</button>
-              <button type="button" class="chip" data-remark-tag="RPE 10">RPE 10</button>
-              <button type="button" class="chip" data-remark-tag="Paused">Paused</button>
-              <button type="button" class="chip" data-remark-tag="Drop Set">Drop Set</button>
-              <button type="button" class="chip" data-remark-tag="Partial">Partial</button>
-              <button type="button" class="chip" data-remark-tag="Assisted">Assisted</button>
+              <div class="field-group">
+                <label for="remark-input" class="field-label">Remark <span class="optional-tag">optional</span></label>
+                <input
+                  type="text"
+                  id="remark-input"
+                  class="text-input"
+                  placeholder="e.g. RPE 9, paused, felt strong"
+                  maxlength="160"
+                  enterkeyhint="done"
+                />
+                <div id="remark-quick-chips" class="chip-row" aria-label="Quick remark tags">
+                  <button type="button" class="chip" data-remark-tag="RPE 7">RPE 7</button>
+                  <button type="button" class="chip" data-remark-tag="RPE 8">RPE 8</button>
+                  <button type="button" class="chip" data-remark-tag="RPE 9">RPE 9</button>
+                  <button type="button" class="chip" data-remark-tag="RPE 10">RPE 10</button>
+                  <button type="button" class="chip" data-remark-tag="Paused">Paused</button>
+                  <button type="button" class="chip" data-remark-tag="Drop Set">Drop Set</button>
+                  <button type="button" class="chip" data-remark-tag="Partial">Partial</button>
+                  <button type="button" class="chip" data-remark-tag="Assisted">Assisted</button>
+                </div>
+              </div>
             </div>
           </div>
 
@@ -943,7 +956,7 @@
         <div class="setting-row">
           <div>
             <div class="setting-label">App Updates</div>
-            <div class="setting-desc">Current version: <span id="settings-version-inline">v2.20</span></div>
+            <div class="setting-desc">Current version: <span id="settings-version-inline">v2.21</span></div>
           </div>
           <button type="button" id="check-update-btn" class="secondary-btn">Check Now</button>
         </div>
@@ -996,7 +1009,7 @@
           <button type="button" id="clear-all-btn" class="danger-btn small">Clear</button>
         </div>
       </div>
-      <p class="storage-note">IronLog <span id="settings-version-text">v2.20</span> · Stored privately on your iPhone, 100% offline.</p>
+      <p class="storage-note">IronLog <span id="settings-version-text">v2.21</span> · Stored privately on your iPhone, 100% offline.</p>
     </div>
   </div>
 
@@ -1012,6 +1025,6 @@
   <!-- Toast Notification -->
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="app.js?v=2.20"></script>
+  <script src="app.js?v=2.21"></script>
 </body>
 </html>
