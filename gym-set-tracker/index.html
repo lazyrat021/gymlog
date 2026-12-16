@@ -15,7 +15,7 @@
   <link rel="manifest" href="manifest.json" />
   <link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180.png" />
   <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png" />
-  <link rel="stylesheet" href="styles.css?v=2.25" />
+  <link rel="stylesheet" href="styles.css?v=2.26" />
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -24,7 +24,7 @@
       <div class="header-left">
         <div class="title-row">
           <h1 class="app-title" id="header-title">Today</h1>
-          <span class="version-badge" id="app-version-badge">v2.25</span>
+          <span class="version-badge" id="app-version-badge">v2.26</span>
         </div>
         <p class="app-subtitle" id="header-subtitle"></p>
       </div>
@@ -900,11 +900,14 @@
     </div>
   </div>
 
-  <!-- Cloud Auto-Backup Modal (GitHub Private Repo) -->
+  <!-- Cloud Sync Modal (GitHub Private Repo · Two-Way iPhone ↔ PC Sync) -->
   <div id="cloud-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="cloud-modal-title">
     <div class="modal-sheet">
       <div class="modal-header">
-        <h2 id="cloud-modal-title" class="modal-title">Cloud Auto-Backup</h2>
+        <div>
+          <h2 id="cloud-modal-title" class="modal-title">Cloud Two-Way Sync</h2>
+          <p class="app-subtitle">Auto-sync iPhone &amp; PC browser via GitHub</p>
+        </div>
         <button type="button" class="icon-btn" id="cloud-close-btn" aria-label="Close">✕</button>
       </div>
       <form id="cloud-form" autocomplete="off">
@@ -936,16 +939,17 @@
         </div>
         <label class="checkbox-row">
           <input type="checkbox" id="cloud-auto-checkbox" checked />
-          <span>Auto-backup automatically after every change</span>
+          <span>Auto-sync automatically between iPhone &amp; PC</span>
         </label>
         <div class="template-preview-note" id="cloud-status-note">Not connected yet.</div>
         <div class="cloud-actions">
-          <button type="submit" id="cloud-save-backup-btn" class="primary-btn">Save &amp; Backup Now</button>
-          <button type="button" id="cloud-restore-btn" class="secondary-btn full-width">Restore from GitHub</button>
-          <button type="button" id="cloud-disconnect-btn" class="text-btn cloud-disconnect-btn hidden">Disconnect Cloud Backup</button>
+          <button type="submit" id="cloud-save-backup-btn" class="primary-btn">Save &amp; Sync Now</button>
+          <button type="button" id="cloud-copy-link-btn" class="secondary-btn full-width hidden">Copy PC / Device Sync Link</button>
+          <button type="button" id="cloud-restore-btn" class="secondary-btn full-width">Force Pull from GitHub</button>
+          <button type="button" id="cloud-disconnect-btn" class="text-btn cloud-disconnect-btn hidden">Disconnect Cloud Sync</button>
         </div>
       </form>
-      <p class="storage-note">Your token stays privately in this iPhone's local storage and is never included in backup files.</p>
+      <p class="storage-note">Your token stays locally on each paired device. Keep your PC Sync Link private — open it once on your notebook browser to auto-connect &amp; sync.</p>
     </div>
   </div>
 
@@ -959,7 +963,7 @@
       <div class="settings-list">
         <div class="setting-row">
           <div>
-            <div class="setting-label">Cloud Auto-Backup (GitHub)</div>
+            <div class="setting-label">Cloud Two-Way Sync (iPhone ↔ PC)</div>
             <div class="setting-desc" id="settings-cloud-status">Off · Tap to connect private repo</div>
           </div>
           <button type="button" id="open-cloud-modal-btn" class="secondary-btn">Setup</button>
@@ -967,7 +971,7 @@
         <div class="setting-row">
           <div>
             <div class="setting-label">App Updates</div>
-            <div class="setting-desc">Current version: <span id="settings-version-inline">v2.25</span></div>
+            <div class="setting-desc">Current version: <span id="settings-version-inline">v2.26</span></div>
           </div>
           <button type="button" id="check-update-btn" class="secondary-btn">Check Now</button>
         </div>
@@ -1020,7 +1024,7 @@
           <button type="button" id="clear-all-btn" class="danger-btn small">Clear</button>
         </div>
       </div>
-      <p class="storage-note">IronLog <span id="settings-version-text">v2.25</span> · Stored privately on your iPhone, 100% offline.</p>
+      <p class="storage-note">IronLog <span id="settings-version-text">v2.26</span> · Stored privately on your iPhone, 100% offline.</p>
     </div>
   </div>
 
@@ -1036,6 +1040,6 @@
   <!-- Toast Notification -->
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="app.js?v=2.25"></script>
+  <script src="app.js?v=2.26"></script>
 </body>
 </html>

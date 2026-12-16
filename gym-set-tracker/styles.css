@@ -3532,6 +3532,45 @@ body {
   }
 }
 
+/* Notebook / PC Browser Responsive Layout (v2.26) */
+@media (min-width: 820px) {
+  .app-shell {
+    max-width: 780px;
+    border-left: 1px solid rgba(255, 255, 255, 0.06);
+    border-right: 1px solid rgba(255, 255, 255, 0.06);
+  }
+
+  .tab-bar {
+    max-width: 780px;
+  }
+
+  .main-content {
+    padding: 18px 24px calc(var(--tab-height) + var(--safe-bottom) + 28px);
+  }
+
+  .modal-backdrop {
+    align-items: center;
+    padding: 24px;
+  }
+
+  .modal-sheet {
+    max-width: 640px;
+    max-height: 86vh;
+    border-radius: 20px;
+  }
+
+  #view-templates .workout-groups {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+    gap: 14px;
+  }
+
+  #view-templates .empty-state {
+    grid-column: 1 / -1;
+  }
+}
+
 .hidden {
   display: none !important;
 }

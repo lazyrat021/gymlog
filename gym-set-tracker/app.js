@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = 'v2.25';
+  const APP_VERSION = 'v2.26';
   const STORAGE_KEY = 'ironlog_sets_v1';
   const SETTINGS_KEY = 'ironlog_settings_v1';
   const TEMPLATES_KEY = 'ironlog_templates_v1';
@@ -66,6 +66,7 @@
   let cloudConfig = loadCloudConfig();
   let cloudSyncTimer = null;
   let isCloudSyncing = false;
+  let lastCloudCheckAt = 0;
   let suppressAutoSync = false;
   let weighinPromptShownForDate = null;
   let activePlan = loadActivePlan();
@@ -120,6 +121,7 @@
   const cloudAutoCheckbox = document.getElementById('cloud-auto-checkbox');
   const cloudStatusNote = document.getElementById('cloud-status-note');
   const cloudSaveBackupBtn = document.getElementById('cloud-save-backup-btn');
+  const cloudCopyLinkBtn = document.getElementById('cloud-copy-link-btn');
   const cloudRestoreBtn = document.getElementById('cloud-restore-btn');
   const cloudDisconnectBtn = document.getElementById('cloud-disconnect-btn');
   const unitToggleBtn = document.getElementById('unit-toggle-btn');
@@ -930,6 +932,7 @@
             name: normalizeWorkoutName(t.name),
             color: TEMPLATE_COLORS.some((c) => c.id === t.color) ? t.color : fallbackColor,
             createdAt: t.createdAt || new Date().toISOString(),
+            updatedAt: t.updatedAt || t.createdAt || new Date().toISOString(),
             exercises
           };
         })
@@ -996,7 +999,7 @@
     try {
       const raw = localStorage.getItem(CLOUD_CONFIG_KEY);
       if (!raw) {
-        return { repo: '', token: '', autoSync: true, lastSyncedAt: null, pending: false, lastError: '' };
+        return { repo: '', token: '', autoSync: true, lastSyncedAt: null, lastSyncedSha: null, pending: false, lastError: '' };
       }
       const p = JSON.parse(raw);
       return {
@@ -1004,11 +1007,12 @@
         token: typeof p.token === 'string' ? p.token : '',
         autoSync: p.autoSync !== false,
         lastSyncedAt: typeof p.lastSyncedAt === 'string' ? p.lastSyncedAt : null,
+        lastSyncedSha: typeof p.lastSyncedSha === 'string' ? p.lastSyncedSha : null,
         pending: Boolean(p.pending),
         lastError: typeof p.lastError === 'string' ? p.lastError : ''
       };
     } catch {
-      return { repo: '', token: '', autoSync: true, lastSyncedAt: null, pending: false, lastError: '' };
+      return { repo: '', token: '', autoSync: true, lastSyncedAt: null, lastSyncedSha: null, pending: false, lastError: '' };
     }
   }
 
@@ -2480,6 +2484,7 @@
         tpl.name = name;
         tpl.color = selectedTemplateColor;
         tpl.exercises = cleanedExercises.map(cloneExerciseEntry);
+        tpl.updatedAt = new Date().toISOString();
         saveTemplates();
 
         if (activePlan && activePlan.name.toLowerCase() === oldName.toLowerCase()) {
@@ -5813,6 +5818,10 @@
       }
     }
 
+    if (cloudCopyLinkBtn) {
+      cloudCopyLinkBtn.classList.toggle('hidden', !configured);
+    }
+
     if (cloudDisconnectBtn) {
       cloudDisconnectBtn.classList.toggle('hidden', !configured);
     }
@@ -5838,8 +5847,216 @@
 
     clearTimeout(cloudSyncTimer);
     cloudSyncTimer = setTimeout(() => {
-      pushBackupToGitHub({ manual: false });
-    }, 4000);
+      syncWithGitHub({ manual: false });
+    }, 3000);
+  }
+
+  function normalizeIncomingSet(item) {
+    if (
+      !item ||
+      typeof item.workout !== 'string' ||
+      !Number.isFinite(Number(item.weight)) ||
+      !Number.isFinite(Number(item.reps))
+    ) {
+      return null;
+    }
+    return {
+      id: item.id || generateId(),
+      date: item.date || getTodayKey(new Date(item.createdAt || Date.now())),
+      createdAt: item.createdAt || new Date().toISOString(),
+      workout: normalizeWorkoutName(item.workout),
+      weight: Number(item.weight),
+      unit: item.unit === 'lb' ? 'lb' : 'kg',
+      setType: ['top', 'backoff', 'normal'].includes(item.setType) ? item.setType : 'normal',
+      reps: Math.max(1, parseInt(item.reps, 10)),
+      restTime: typeof item.restTime === 'string' ? item.restTime : '',
+      remark: typeof item.remark === 'string' ? item.remark : ''
+    };
+  }
+
+  function normalizeIncomingTemplate(t, idx) {
+    if (!t || typeof t.name !== 'string') return null;
+    const exercises = Array.isArray(t.exercises)
+      ? normalizeExerciseList(t.exercises)
+      : Array.isArray(t.items)
+        ? normalizeExerciseList(t.items)
+        : [];
+    const cleanName = normalizeWorkoutName(t.name);
+    if (exercises.length === 0 || !cleanName) return null;
+    const fallbackColor = TEMPLATE_COLORS[idx % TEMPLATE_COLORS.length].id;
+    const createdAt = t.createdAt || new Date().toISOString();
+    return {
+      id: t.id || generateId(),
+      name: cleanName,
+      color: TEMPLATE_COLORS.some((c) => c.id === t.color) ? t.color : fallbackColor,
+      createdAt,
+      updatedAt: t.updatedAt || createdAt,
+      exercises
+    };
+  }
+
+  function applyCloudSnapshot(parsed, { mode = 'replace' } = {}) {
+    if (!parsed || typeof parsed !== 'object') throw new Error('Invalid cloud backup format');
+    const incomingSetsRaw = Array.isArray(parsed) ? parsed : parsed.sets;
+    if (!Array.isArray(incomingSetsRaw)) throw new Error('Invalid cloud backup format');
+
+    suppressAutoSync = true;
+    try {
+      const remoteSets = incomingSetsRaw.map(normalizeIncomingSet).filter(Boolean);
+      const remoteTemplates = Array.isArray(parsed.templates)
+        ? parsed.templates.map((t, idx) => normalizeIncomingTemplate(t, idx)).filter(Boolean)
+        : [];
+
+      if (mode === 'replace') {
+        sets = remoteSets;
+        templates = remoteTemplates;
+
+        dayNames = {};
+        if (parsed.dayNames && typeof parsed.dayNames === 'object' && !Array.isArray(parsed.dayNames)) {
+          for (const [dk, name] of Object.entries(parsed.dayNames)) {
+            if (typeof name === 'string' && name.trim()) {
+              dayNames[dk] = normalizeWorkoutName(name);
+            }
+          }
+        }
+
+        checkins = {};
+        if (parsed.checkins && typeof parsed.checkins === 'object' && !Array.isArray(parsed.checkins)) {
+          for (const [dk, ci] of Object.entries(parsed.checkins)) {
+            if (ci && typeof ci === 'object') checkins[dk] = ci;
+          }
+        }
+
+        weeklyCheckins = {};
+        if (
+          parsed.weeklyCheckins &&
+          typeof parsed.weeklyCheckins === 'object' &&
+          !Array.isArray(parsed.weeklyCheckins)
+        ) {
+          for (const [wk, wci] of Object.entries(parsed.weeklyCheckins)) {
+            if (wci && typeof wci === 'object') weeklyCheckins[wk] = wci;
+          }
+        }
+
+        if (parsed.settings && typeof parsed.settings === 'object' && !Array.isArray(parsed.settings)) {
+          if (parsed.settings.unit === 'lb' || parsed.settings.unit === 'kg') {
+            settings.unit = parsed.settings.unit;
+          }
+          if (typeof parsed.settings.goal === 'string' && parsed.settings.goal) {
+            settings.goal = parsed.settings.goal;
+          }
+          if (parsed.settings.promptLang === 'en' || parsed.settings.promptLang === 'zh') {
+            settings.promptLang = parsed.settings.promptLang;
+          }
+          if (['screenshot', 'manual', 'none'].includes(parsed.settings.singleDayNutrition)) {
+            settings.singleDayNutrition = parsed.settings.singleDayNutrition;
+          }
+          if (
+            parsed.settings.targetWeight !== null &&
+            parsed.settings.targetWeight !== undefined &&
+            Number.isFinite(Number(parsed.settings.targetWeight)) &&
+            Number(parsed.settings.targetWeight) > 0
+          ) {
+            settings.targetWeight = Number(parsed.settings.targetWeight);
+          } else if (parsed.settings.targetWeight === null) {
+            settings.targetWeight = null;
+          }
+          if (
+            typeof parsed.settings.reminderWeekday === 'string' &&
+            /^\d{2}:\d{2}$/.test(parsed.settings.reminderWeekday)
+          ) {
+            settings.reminderWeekday = parsed.settings.reminderWeekday;
+          }
+          if (
+            typeof parsed.settings.reminderWeekend === 'string' &&
+            /^\d{2}:\d{2}$/.test(parsed.settings.reminderWeekend)
+          ) {
+            settings.reminderWeekend = parsed.settings.reminderWeekend;
+          }
+          applyUnitUI();
+        }
+      } else {
+        // Smart conflict merge: union sets by id, pick newest updatedAt per template, merge checkins
+        const existingIds = new Set(sets.map((s) => s.id));
+        for (const rs of remoteSets) {
+          if (!existingIds.has(rs.id)) {
+            sets.push(rs);
+            existingIds.add(rs.id);
+          }
+        }
+
+        const tplTs = (t) => {
+          const ts = Date.parse(t.updatedAt || t.createdAt || '');
+          return Number.isFinite(ts) ? ts : 0;
+        };
+        const mergedTpls = templates.map((t) => ({
+          ...t,
+          exercises: t.exercises.map(cloneExerciseEntry)
+        }));
+        for (const rt of remoteTemplates) {
+          const matchIdx = mergedTpls.findIndex(
+            (lt) => lt.id === rt.id || lt.name.toLowerCase() === rt.name.toLowerCase()
+          );
+          if (matchIdx === -1) {
+            mergedTpls.push(rt);
+          } else if (tplTs(rt) > tplTs(mergedTpls[matchIdx])) {
+            mergedTpls[matchIdx] = rt;
+          }
+        }
+        templates = mergedTpls;
+
+        if (parsed.dayNames && typeof parsed.dayNames === 'object' && !Array.isArray(parsed.dayNames)) {
+          for (const [dk, name] of Object.entries(parsed.dayNames)) {
+            if (typeof name === 'string' && name.trim() && !dayNames[dk]) {
+              dayNames[dk] = normalizeWorkoutName(name);
+            }
+          }
+        }
+        if (parsed.checkins && typeof parsed.checkins === 'object' && !Array.isArray(parsed.checkins)) {
+          for (const [dk, ci] of Object.entries(parsed.checkins)) {
+            if (ci && typeof ci === 'object' && !checkins[dk]) {
+              checkins[dk] = ci;
+            }
+          }
+        }
+        if (
+          parsed.weeklyCheckins &&
+          typeof parsed.weeklyCheckins === 'object' &&
+          !Array.isArray(parsed.weeklyCheckins)
+        ) {
+          for (const [wk, wci] of Object.entries(parsed.weeklyCheckins)) {
+            if (wci && typeof wci === 'object' && !weeklyCheckins[wk]) {
+              weeklyCheckins[wk] = wci;
+            }
+          }
+        }
+      }
+
+      // Sync activePlan exercises/color if its template was edited on PC/other device
+      if (activePlan) {
+        const matchedTpl = templates.find(
+          (t) => t.name.toLowerCase() === activePlan.name.toLowerCase()
+        );
+        if (matchedTpl) {
+          activePlan.name = matchedTpl.name;
+          activePlan.color = matchedTpl.color;
+          activePlan.exercises = matchedTpl.exercises.map(cloneExerciseEntry);
+          if (activePlan.activeIndex >= activePlan.exercises.length) {
+            activePlan.activeIndex = 0;
+          }
+          saveActivePlan();
+        }
+      }
+
+      saveSets();
+      saveSettings();
+      saveTemplates();
+      saveDayNames();
+      saveCheckins();
+      saveWeeklyCheckins();
+    } finally {
+      suppressAutoSync = false;
+    }
   }
 
   async function fetchCloudBackupFile(repo, token) {
@@ -5880,86 +6097,180 @@
     return { exists: true, sha: json.sha, data: parsedData };
   }
 
-  async function pushBackupToGitHub({ manual = false, retry = true } = {}) {
+  async function uploadBackupPayloadToGitHub(repo, token, existingSha) {
+    const payload = buildBackupPayload();
+    const encoded = utf8ToBase64(JSON.stringify(payload, null, 2));
+    const putUrl = `https://api.github.com/repos/${repo}/contents/${CLOUD_BACKUP_FILE}`;
+
+    const body = {
+      message: `IronLog sync (${getTodayKey()} · ${sets.length} sets · ${templates.length} templates)`,
+      content: encoded
+    };
+    if (existingSha) {
+      body.sha = existingSha;
+    }
+
+    const putRes = await fetch(putUrl, {
+      method: 'PUT',
+      headers: {
+        Authorization: `Bearer ${token}`,
+        Accept: 'application/vnd.github+json',
+        'Content-Type': 'application/json',
+        'X-GitHub-Api-Version': '2022-11-28'
+      },
+      body: JSON.stringify(body)
+    });
+
+    if (putRes.status === 409) {
+      const err = new Error('Conflict');
+      err.isConflict = true;
+      throw err;
+    }
+    if (putRes.status === 401) throw new Error('Invalid GitHub token');
+    if (putRes.status === 403) throw new Error('Token needs Contents: Read & Write');
+    if (!putRes.ok) throw new Error(`Upload failed (${putRes.status})`);
+
+    const putJson = await putRes.json();
+    return (putJson && putJson.content && putJson.content.sha) || null;
+  }
+
+  async function syncWithGitHub({ manual = false, forcePull = false, retry = true } = {}) {
     if (!isCloudConfigured()) return false;
     if (isCloudSyncing) return false;
 
     if (!navigator.onLine) {
-      cloudConfig.pending = true;
-      saveCloudConfig();
-      if (manual) showToast('Offline — will auto-backup when online');
+      if (manual) showToast('Offline — will auto-sync when online');
       return false;
     }
 
+    lastCloudCheckAt = Date.now();
     isCloudSyncing = true;
     cloudConfig.lastError = '';
     updateCloudStatusUI();
 
     try {
-      const existing = await fetchCloudBackupFile(cloudConfig.repo, cloudConfig.token);
+      const remote = await fetchCloudBackupFile(cloudConfig.repo, cloudConfig.token);
 
-      // Safeguard: never overwrite an existing cloud backup with an empty local phone!
-      if (!hasAnyLocalData() && existing.exists && existing.data) {
-        isCloudSyncing = false;
+      // Case 1: Brand-new device / empty PC browser & cloud backup exists -> auto-pull everything!
+      if (!hasAnyLocalData() && remote.exists && remote.data) {
+        applyCloudSnapshot(remote.data, { mode: 'replace' });
+        cloudConfig.lastSyncedSha = remote.sha || null;
+        cloudConfig.lastSyncedAt = new Date().toISOString();
         cloudConfig.pending = false;
-        saveCloudConfig();
-        if (manual) {
-          const wantRestore = window.confirm(
-            'Your phone has no local workouts yet, but a cloud backup already exists in GitHub. Restore from GitHub instead?'
-          );
-          if (wantRestore) {
-            await restoreBackupFromGitHub();
-          }
-        }
-        return false;
-      }
-
-      const payload = buildBackupPayload();
-      const encoded = utf8ToBase64(JSON.stringify(payload, null, 2));
-      const putUrl = `https://api.github.com/repos/${cloudConfig.repo}/contents/${CLOUD_BACKUP_FILE}`;
-
-      const body = {
-        message: `IronLog backup (${getTodayKey()} · ${sets.length} sets)`,
-        content: encoded
-      };
-      if (existing.exists && existing.sha) {
-        body.sha = existing.sha;
-      }
-
-      const putRes = await fetch(putUrl, {
-        method: 'PUT',
-        headers: {
-          Authorization: `Bearer ${cloudConfig.token}`,
-          Accept: 'application/vnd.github+json',
-          'Content-Type': 'application/json',
-          'X-GitHub-Api-Version': '2022-11-28'
-        },
-        body: JSON.stringify(body)
-      });
-
-      if (putRes.status === 409 && retry) {
+        cloudConfig.lastError = '';
         isCloudSyncing = false;
-        return pushBackupToGitHub({ manual, retry: false });
+        saveCloudConfig();
+        refreshActiveView();
+        showToast(`Synced from GitHub (${templates.length} templates, ${sets.length} sets)`);
+        return true;
       }
-      if (putRes.status === 401) throw new Error('Invalid GitHub token');
-      if (putRes.status === 403) throw new Error('Token needs Contents: Read & Write');
-      if (!putRes.ok) throw new Error(`Upload failed (${putRes.status})`);
 
+      // Case 2: Explicit Force Pull from GitHub
+      if (forcePull) {
+        if (!remote.exists || !remote.data) {
+          throw new Error('No ironlog-backup.json found in repo yet');
+        }
+        applyCloudSnapshot(remote.data, { mode: 'replace' });
+        cloudConfig.lastSyncedSha = remote.sha || null;
+        cloudConfig.lastSyncedAt = new Date().toISOString();
+        cloudConfig.pending = false;
+        cloudConfig.lastError = '';
+        isCloudSyncing = false;
+        saveCloudConfig();
+        closeCloudModal();
+        refreshActiveView();
+        showToast(`Pulled latest from GitHub (${templates.length} templates, ${sets.length} sets)`);
+        return true;
+      }
+
+      const remoteChanged = Boolean(
+        remote.exists && remote.data && remote.sha && remote.sha !== cloudConfig.lastSyncedSha
+      );
+
+      // Case 3: Another device (e.g. PC or iPhone) pushed newer changes to GitHub
+      if (remoteChanged) {
+        // On first v2.26 upgrade (no lastSyncedSha recorded yet on a device with local data),
+        // merge non-destructively so no unsaved local logs can ever be lost.
+        const isFirstUpgradeWithLocal = !cloudConfig.lastSyncedSha && hasAnyLocalData();
+        if (!cloudConfig.pending && !isFirstUpgradeWithLocal) {
+          // Local has no unsynced edits -> cleanly adopt remote snapshot (preserves PC template edits & deletions!)
+          applyCloudSnapshot(remote.data, { mode: 'replace' });
+          cloudConfig.lastSyncedSha = remote.sha;
+          cloudConfig.lastSyncedAt = new Date().toISOString();
+          cloudConfig.pending = false;
+          cloudConfig.lastError = '';
+          isCloudSyncing = false;
+          saveCloudConfig();
+          refreshActiveView();
+          showToast('Synced latest changes from cloud');
+          return true;
+        }
+
+        // Both devices edited (or first v2.26 upgrade) -> smart merge & push combined state
+        applyCloudSnapshot(remote.data, { mode: 'merge' });
+        const newSha = await uploadBackupPayloadToGitHub(
+          cloudConfig.repo,
+          cloudConfig.token,
+          remote.sha
+        );
+        cloudConfig.lastSyncedSha = newSha || remote.sha;
+        cloudConfig.lastSyncedAt = new Date().toISOString();
+        cloudConfig.pending = false;
+        cloudConfig.lastError = '';
+        isCloudSyncing = false;
+        saveCloudConfig();
+        refreshActiveView();
+        if (manual) showToast('Merged & synced with GitHub!');
+        return true;
+      }
+
+      // Case 4: Remote matches our last synced SHA (or file doesn't exist yet)
+      if (cloudConfig.pending || !remote.exists || manual) {
+        if (!hasAnyLocalData() && !remote.exists) {
+          cloudConfig.lastSyncedAt = new Date().toISOString();
+          cloudConfig.pending = false;
+          isCloudSyncing = false;
+          saveCloudConfig();
+          if (manual) showToast('Connected! Log a set or template to sync');
+          return true;
+        }
+        const newSha = await uploadBackupPayloadToGitHub(
+          cloudConfig.repo,
+          cloudConfig.token,
+          remote.exists ? remote.sha : null
+        );
+        cloudConfig.lastSyncedSha = newSha || remote.sha || null;
+        cloudConfig.lastSyncedAt = new Date().toISOString();
+        cloudConfig.pending = false;
+        cloudConfig.lastError = '';
+        isCloudSyncing = false;
+        saveCloudConfig();
+        if (manual) showToast('Synced with GitHub!');
+        return true;
+      }
+
+      // Already up to date on both sides
       cloudConfig.lastSyncedAt = new Date().toISOString();
-      cloudConfig.pending = false;
       cloudConfig.lastError = '';
       isCloudSyncing = false;
       saveCloudConfig();
-      if (manual) showToast('Backed up to GitHub!');
+      if (manual) showToast('Already up to date');
       return true;
     } catch (err) {
+      if (err && err.isConflict && retry) {
+        isCloudSyncing = false;
+        return syncWithGitHub({ manual, forcePull, retry: false });
+      }
       isCloudSyncing = false;
       cloudConfig.lastError = err && err.message ? err.message : 'Sync failed';
-      cloudConfig.pending = true;
       saveCloudConfig();
       if (manual) showToast(`Cloud error: ${cloudConfig.lastError}`);
       return false;
     }
+  }
+
+  async function pushBackupToGitHub({ manual = false, retry = true } = {}) {
+    return syncWithGitHub({ manual, forcePull: false, retry });
   }
 
   async function restoreBackupFromGitHub() {
@@ -5969,38 +6280,67 @@
       showToast('Enter repo and token first');
       return;
     }
-    if (!navigator.onLine) {
-      showToast("You're offline");
+    if (
+      hasAnyLocalData() &&
+      cloudConfig.pending &&
+      !window.confirm('You have unsynced local changes. Overwrite local data with the latest GitHub cloud copy?')
+    ) {
       return;
     }
 
     cloudConfig.repo = repo;
     cloudConfig.token = token;
     cloudConfig.autoSync = cloudAutoCheckbox.checked;
-    isCloudSyncing = true;
     cloudConfig.lastError = '';
-    updateCloudStatusUI();
+    saveCloudConfig();
 
+    await syncWithGitHub({ manual: true, forcePull: true });
+  }
+
+  async function copyDeviceSyncLink() {
+    const repo = normalizeRepoSlug(cloudRepoInput.value || cloudConfig.repo);
+    const token = (cloudTokenInput.value || cloudConfig.token || '').trim();
+    if (!repo || !token) {
+      showToast('Connect & save cloud sync first');
+      return;
+    }
+    const payload = utf8ToBase64(JSON.stringify({ r: repo, t: token }));
+    const baseUrl = `${window.location.origin}${window.location.pathname}`;
+    const syncUrl = `${baseUrl}#sync=${encodeURIComponent(payload)}`;
+    const ok = await copyTextToClipboard(syncUrl);
+    showToast(ok ? 'PC Sync Link copied! Open on notebook browser' : 'Copy failed');
+  }
+
+  function applyHashDeviceSync() {
     try {
-      const existing = await fetchCloudBackupFile(repo, token);
-      if (!existing.exists || !existing.data) {
-        throw new Error('No ironlog-backup.json found in repo yet');
+      const hash = window.location.hash || '';
+      if (!hash.startsWith('#sync=')) return false;
+      const rawEncoded = decodeURIComponent(hash.slice(6));
+      // Immediately scrub sensitive token from browser URL bar & history
+      window.history.replaceState(null, '', window.location.pathname + window.location.search);
+
+      const parsed = JSON.parse(base64ToUtf8(rawEncoded));
+      const repo = normalizeRepoSlug(parsed && parsed.r);
+      const token = String((parsed && parsed.t) || '').trim();
+      if (!repo || !repo.includes('/') || !token) {
+        showToast('Invalid sync link');
+        return false;
       }
 
-      const added = applyImportedBackupPayload(existing.data);
-      cloudConfig.lastSyncedAt = new Date().toISOString();
-      cloudConfig.pending = false;
-      cloudConfig.lastError = '';
-      isCloudSyncing = false;
+      cloudConfig = {
+        repo,
+        token,
+        autoSync: true,
+        lastSyncedAt: null,
+        lastSyncedSha: null,
+        pending: false,
+        lastError: ''
+      };
       saveCloudConfig();
-      closeCloudModal();
-      refreshActiveView();
-      showToast(`Restored from GitHub (+${added} sets)`);
-    } catch (err) {
-      isCloudSyncing = false;
-      cloudConfig.lastError = err && err.message ? err.message : 'Restore failed';
-      saveCloudConfig();
-      showToast(`Restore failed: ${cloudConfig.lastError}`);
+      showToast('Device paired! Pulling latest data...');
+      return true;
+    } catch {
+      return false;
     }
   }
 
@@ -6019,27 +6359,29 @@
       return;
     }
 
+    const changedRepo = repo !== cloudConfig.repo;
     cloudConfig.repo = repo;
     cloudConfig.token = token;
     cloudConfig.autoSync = cloudAutoCheckbox.checked;
+    if (changedRepo) cloudConfig.lastSyncedSha = null;
     cloudConfig.lastError = '';
     saveCloudConfig();
 
-    const ok = await pushBackupToGitHub({ manual: true });
+    const ok = await syncWithGitHub({ manual: true });
     if (ok) {
       closeCloudModal();
     }
   }
 
   function handleCloudDisconnect() {
-    if (!window.confirm('Disconnect GitHub Cloud Auto-Backup on this device? (Your local & GitHub data will NOT be deleted.)')) {
+    if (!window.confirm('Disconnect GitHub Cloud Sync on this device? (Your local & GitHub data will NOT be deleted.)')) {
       return;
     }
     clearTimeout(cloudSyncTimer);
-    cloudConfig = { repo: '', token: '', autoSync: true, lastSyncedAt: null, pending: false, lastError: '' };
+    cloudConfig = { repo: '', token: '', autoSync: true, lastSyncedAt: null, lastSyncedSha: null, pending: false, lastError: '' };
     saveCloudConfig();
     closeCloudModal();
-    showToast('Cloud backup disconnected');
+    showToast('Cloud sync disconnected');
   }
 
   function handleClearAll() {
@@ -7084,6 +7426,9 @@
     if (cloudForm) {
       cloudForm.addEventListener('submit', handleCloudFormSubmit);
     }
+    if (cloudCopyLinkBtn) {
+      cloudCopyLinkBtn.addEventListener('click', copyDeviceSyncLink);
+    }
     if (cloudRestoreBtn) {
       cloudRestoreBtn.addEventListener('click', restoreBackupFromGitHub);
     }
@@ -7091,8 +7436,18 @@
       cloudDisconnectBtn.addEventListener('click', handleCloudDisconnect);
     }
     window.addEventListener('online', () => {
-      if (isCloudConfigured() && cloudConfig.pending) {
-        pushBackupToGitHub({ manual: false });
+      if (isCloudConfigured() && (cloudConfig.autoSync || cloudConfig.pending)) {
+        syncWithGitHub({ manual: false });
+      }
+    });
+    window.addEventListener('focus', () => {
+      if (
+        isCloudConfigured() &&
+        cloudConfig.autoSync &&
+        navigator.onLine &&
+        Date.now() - lastCloudCheckAt >= 8000
+      ) {
+        syncWithGitHub({ manual: false });
       }
     });
   }
@@ -7247,13 +7602,18 @@
       window.addEventListener('load', () => checkForUpdates(false));
     }
 
-    // Re-check when returning to the iPhone PWA from background
+    // Re-check when returning to the iPhone PWA or PC browser tab from background
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible') {
         checkForUpdates(false);
         maybePromptDailyWeighin();
-        if (isCloudConfigured() && cloudConfig.pending && navigator.onLine) {
-          pushBackupToGitHub({ manual: false });
+        if (
+          isCloudConfigured() &&
+          (cloudConfig.autoSync || cloudConfig.pending) &&
+          navigator.onLine &&
+          Date.now() - lastCloudCheckAt >= 8000
+        ) {
+          syncWithGitHub({ manual: false });
         }
       }
     });
@@ -7268,10 +7628,13 @@
     bindEvents();
     updateHeader();
     renderLogView();
+    const pairedFromHash = applyHashDeviceSync();
     applyUrlSyncParams();
     updateCloudStatusUI();
-    if (isCloudConfigured() && cloudConfig.pending && navigator.onLine) {
-      pushBackupToGitHub({ manual: false });
+    if (pairedFromHash && navigator.onLine) {
+      syncWithGitHub({ manual: true });
+    } else if (isCloudConfigured() && (cloudConfig.autoSync || cloudConfig.pending) && navigator.onLine) {
+      syncWithGitHub({ manual: false });
     }
     registerServiceWorker();
     setTimeout(() => maybePromptDailyWeighin(), 350);
