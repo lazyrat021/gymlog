@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = 'v2.26';
+  const APP_VERSION = 'v2.27';
   const STORAGE_KEY = 'ironlog_sets_v1';
   const SETTINGS_KEY = 'ironlog_settings_v1';
   const TEMPLATES_KEY = 'ironlog_templates_v1';
@@ -2316,7 +2316,16 @@
             <div class="tpl-editor-top">
               <div class="tpl-editor-left">
                 <span class="tpl-editor-num">${idx + 1}</span>
-                <span class="tpl-editor-name">${escapeHtml(ex.name)}</span>
+                <input
+                  type="text"
+                  class="tpl-editor-name-input"
+                  data-tpl-ex-name="${idx}"
+                  value="${escapeHtml(ex.name)}"
+                  maxlength="80"
+                  enterkeyhint="done"
+                  aria-label="Exercise ${idx + 1} name"
+                  placeholder="Exercise name"
+                />
               </div>
               <div class="tpl-editor-controls">
                 <button type="button" class="tpl-ctrl-btn" data-tpl-move-up="${idx}" ${idx === 0 ? 'disabled' : ''} aria-label="Move up">↑</button>
@@ -2472,6 +2481,29 @@
       templateAddExerciseInput.focus();
       showToast('Add at least 1 exercise');
       return;
+    }
+
+    // Validate inline-edited exercise names (no blanks or duplicates)
+    if (needsExercises) {
+      const seenKeys = new Set();
+      for (let i = 0; i < pendingTemplateExercises.length; i++) {
+        const cleanEx = normalizeWorkoutName(pendingTemplateExercises[i].name || '');
+        if (!cleanEx) {
+          const emptyInput = templateEditorList.querySelector(`[data-tpl-ex-name="${i}"]`);
+          if (emptyInput) emptyInput.focus();
+          showToast(`Exercise #${i + 1} cannot be empty`);
+          return;
+        }
+        const exKey = cleanEx.toLowerCase();
+        if (seenKeys.has(exKey)) {
+          const dupInput = templateEditorList.querySelector(`[data-tpl-ex-name="${i}"]`);
+          if (dupInput) dupInput.focus();
+          showToast(`Duplicate exercise: "${cleanEx}"`);
+          return;
+        }
+        seenKeys.add(exKey);
+        pendingTemplateExercises[i].name = cleanEx;
+      }
     }
 
     const cleanedExercises = normalizeExerciseList(pendingTemplateExercises);
@@ -6877,6 +6909,14 @@
       }
     });
     templateEditorList.addEventListener('input', (e) => {
+      const nameInput = e.target.closest('[data-tpl-ex-name]');
+      if (nameInput) {
+        const idx = parseInt(nameInput.dataset.tplExName, 10);
+        if (pendingTemplateExercises[idx]) {
+          pendingTemplateExercises[idx].name = nameInput.value;
+        }
+        return;
+      }
       const minInput = e.target.closest('[data-tpl-rep-min]');
       if (minInput) {
         const [idxStr, bIdxStr] = minInput.dataset.tplRepMin.split(':');
@@ -6899,6 +6939,25 @@
           ex.sets[bIdx].repMax = parseOptionalRepVal(maxInput.value);
           syncExercisePrimaryFields(ex);
         }
+      }
+    });
+    templateEditorList.addEventListener('keydown', (e) => {
+      const nameInput = e.target.closest('[data-tpl-ex-name]');
+      if (nameInput && e.key === 'Enter') {
+        e.preventDefault();
+        nameInput.blur();
+      }
+    });
+    templateEditorList.addEventListener('focusout', (e) => {
+      const nameInput = e.target.closest('[data-tpl-ex-name]');
+      if (!nameInput) return;
+      const idx = parseInt(nameInput.dataset.tplExName, 10);
+      if (!pendingTemplateExercises[idx]) return;
+      const cleaned = normalizeWorkoutName(nameInput.value);
+      if (cleaned) {
+        pendingTemplateExercises[idx].name = cleaned;
+        nameInput.value = cleaned;
+        renderTemplateExSuggestions();
       }
     });
 
