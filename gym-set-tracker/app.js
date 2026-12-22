@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = 'v2.27';
+  const APP_VERSION = 'v2.28';
   const STORAGE_KEY = 'ironlog_sets_v1';
   const SETTINGS_KEY = 'ironlog_settings_v1';
   const TEMPLATES_KEY = 'ironlog_templates_v1';
@@ -9,6 +9,7 @@
   const ACTIVE_PLAN_KEY = 'ironlog_active_plan_v1';
   const CHECKINS_KEY = 'ironlog_checkins_v1';
   const WEEKLY_CHECKINS_KEY = 'ironlog_weekly_checkins_v1';
+  const CUSTOM_ALTS_KEY = 'ironlog_custom_alts_v1';
   const CLOUD_CONFIG_KEY = 'ironlog_cloud_v1';
   const CLOUD_BACKUP_FILE = 'ironlog-backup.json';
   const WEIGHIN_DISMISS_KEY = 'ironlog_weighin_dismiss_v1';
@@ -56,6 +57,202 @@
     { id: '1t2b', label: '1T+2B', title: '1 Top + 2 Backoff', blocks: [{ type: 'top', count: 1 }, { type: 'backoff', count: 2 }] }
   ];
 
+  // Built-in Movement & Target Muscle Alternatives Library
+  const EXERCISE_ALTERNATIVE_GROUPS = [
+    {
+      id: 'upper_chest',
+      label: 'Upper Chest',
+      pattern: /incline.*(press|chest|bench|push|db|dumb|machine|smith)|upper\s*chest/i,
+      moves: [
+        'Incline Dumbbell Press',
+        'Incline Machine Press',
+        'Incline Chest Press',
+        'Smith Incline Press',
+        'Incline Barbell Press',
+        'Low-to-High Cable Fly'
+      ]
+    },
+    {
+      id: 'mid_chest',
+      label: 'Mid Chest',
+      pattern: /^(?!.*incline)(?!.*fly)(?!.*pec).*(chest\s*press|bench\s*press|flat\s*press|dumbbell\s*(press|push)|machine\s*press|chest\s*dip|\bdips\b)/i,
+      moves: [
+        'Flat Dumbbell Press',
+        'Chest Press',
+        'Machine Chest Press',
+        'Barbell Bench Press',
+        'Smith Flat Press',
+        'Chest Dips'
+      ]
+    },
+    {
+      id: 'chest_fly',
+      label: 'Chest Fly',
+      pattern: /pec\s*dec|pec\s*deck|chest\s*fly|cable\s*fly|db\s*fly|dumbbell\s*fly|crossover/i,
+      moves: [
+        'Cable Fly',
+        'Pec Dec',
+        'Seated Cable Fly',
+        'Incline Dumbbell Fly',
+        'Single-Arm Cable Fly'
+      ]
+    },
+    {
+      id: 'lats_vertical',
+      label: 'Lats · Vertical Pull',
+      pattern: /lat\s*pull|pulldown|pull[\s-]*up|chin[\s-]*up/i,
+      moves: [
+        'Lat Pulldown',
+        'Neutral Grip Pulldown',
+        'Wide Grip Pulldown',
+        'Assisted Pull-Up',
+        'Pull-Up',
+        'Single-Arm Lat Pulldown'
+      ]
+    },
+    {
+      id: 'back_row',
+      label: 'Back · Row',
+      pattern: /\brow\b|rows\b|t[\s-]*bar/i,
+      moves: [
+        'Neutral Grip Row',
+        'Chest-Supported Row',
+        'Wide Grip Row',
+        'Seated Cable Row',
+        'T-Bar Row',
+        'Single-Arm Dumbbell Row',
+        'Machine Low Row'
+      ]
+    },
+    {
+      id: 'lats_pullover',
+      label: 'Lats · Pullover',
+      pattern: /pullover|straight[\s-]*arm/i,
+      moves: [
+        'Straight-Arm Pulldown',
+        'Cable Pullover',
+        'Machine Pullover',
+        'Dumbbell Pullover'
+      ]
+    },
+    {
+      id: 'shoulder_press',
+      label: 'Shoulders · Press',
+      pattern: /shoulder\s*press|overhead\s*press|\bohp\b|arnold\s*press|military\s*press/i,
+      moves: [
+        'Seated Shoulder Press',
+        'Machine Shoulder Press',
+        'Dumbbell Shoulder Press',
+        'Smith Overhead Press',
+        'Arnold Press'
+      ]
+    },
+    {
+      id: 'side_delts',
+      label: 'Side Delts',
+      pattern: /lateral\s*raise|side\s*raise|shoulder\s*fly|side\s*delt|lat\s*raise/i,
+      moves: [
+        'Dumbbell Lateral Raise',
+        'Cable Lateral Raise',
+        'Machine Lateral Raise',
+        'Shoulder Fly'
+      ]
+    },
+    {
+      id: 'rear_delts',
+      label: 'Rear Delts',
+      pattern: /face\s*pull|reverse.*(fly|pec)|rear\s*delt/i,
+      moves: [
+        'Face Pull',
+        'Reverse Pec Dec',
+        'Rear Delt Fly',
+        'Cable Rear Delt Fly'
+      ]
+    },
+    {
+      id: 'biceps',
+      label: 'Biceps',
+      pattern: /curl|bicep/i,
+      moves: [
+        'Hammer Biceps Curl',
+        'Dumbbell Biceps Curl',
+        'Cable Biceps Curl',
+        'Preacher Curl',
+        'Incline Dumbbell Curl',
+        'EZ-Bar Curl'
+      ]
+    },
+    {
+      id: 'triceps',
+      label: 'Triceps',
+      pattern: /tricep|pushdown|skull|overhead.*ext|dip\s*machine/i,
+      moves: [
+        'Triceps Pushdown',
+        'Rope Triceps Pushdown',
+        'Overhead Cable Extension',
+        'Dumbbell Overhead Extension',
+        'Skull Crusher',
+        'Triceps Dip Machine'
+      ]
+    },
+    {
+      id: 'quads_compound',
+      label: 'Quads · Press / Squat',
+      pattern: /squat|leg\s*press|lunge|split\s*squat/i,
+      moves: [
+        'Leg Press',
+        'Hack Squat',
+        'Smith Squat',
+        'Barbell Squat',
+        'Bulgarian Split Squat',
+        'Pendulum Squat'
+      ]
+    },
+    {
+      id: 'quads_iso',
+      label: 'Quads',
+      pattern: /leg\s*ext/i,
+      moves: [
+        'Leg Extension',
+        'Single-Leg Extension',
+        'Sissy Squat'
+      ]
+    },
+    {
+      id: 'hamstrings',
+      label: 'Hamstrings',
+      pattern: /leg\s*curl|hamstring|\brdl\b|romanian/i,
+      moves: [
+        'Lying Leg Curl',
+        'Seated Leg Curl',
+        'Romanian Deadlift (RDL)',
+        'Dumbbell RDL',
+        '45° Back Extension'
+      ]
+    },
+    {
+      id: 'adductor_glute',
+      label: 'Adductors / Glutes',
+      pattern: /adductor|abductor|hip\s*thrust|glute/i,
+      moves: [
+        'Adductor',
+        'Hip Thrust',
+        'Glute Kickback',
+        'Abductor'
+      ]
+    },
+    {
+      id: 'calves',
+      label: 'Calves',
+      pattern: /calf|calves/i,
+      moves: [
+        'Standing Calf Raise',
+        'Seated Calf Raise',
+        'Leg Press Calf Raise'
+      ]
+    }
+  ];
+
   // --- State ---
   let sets = loadSets();
   let settings = loadSettings();
@@ -63,6 +260,8 @@
   let dayNames = loadDayNames();
   let checkins = loadCheckins();
   let weeklyCheckins = loadWeeklyCheckins();
+  let customAlts = loadCustomAlts();
+  let swapModalContext = null;
   let cloudConfig = loadCloudConfig();
   let cloudSyncTimer = null;
   let isCloudSyncing = false;
@@ -134,7 +333,16 @@
   const quickBwInput = document.getElementById('quick-bw-input');
   const quickBwDismissBtn = document.getElementById('quick-bw-dismiss-btn');
   const workoutInput = document.getElementById('workout-input');
+  const swapWorkoutBtn = document.getElementById('swap-workout-btn');
   const clearWorkoutBtn = document.getElementById('clear-workout-btn');
+  const swapExerciseModal = document.getElementById('swap-exercise-modal');
+  const swapCloseBtn = document.getElementById('swap-close-btn');
+  const swapMuscleBadge = document.getElementById('swap-muscle-badge');
+  const swapModalSubtitle = document.getElementById('swap-modal-subtitle');
+  const swapRestoreBar = document.getElementById('swap-restore-bar');
+  const swapAlternativesList = document.getElementById('swap-alternatives-list');
+  const swapAddForm = document.getElementById('swap-add-form');
+  const swapCustomInput = document.getElementById('swap-custom-input');
   const workoutSuggestions = document.getElementById('workout-suggestions');
   const lastSessionHint = document.getElementById('last-session-hint');
   const backoffCalcBox = document.getElementById('backoff-calc-box');
@@ -401,14 +609,37 @@
     return { type, count, repMin, repMax };
   }
 
+  function normalizeAltsArray(arr, excludeName = '') {
+    if (!Array.isArray(arr)) return [];
+    const out = [];
+    const seen = new Set();
+    if (excludeName) seen.add(excludeName.toLowerCase());
+    for (const item of arr) {
+      if (typeof item !== 'string') continue;
+      const clean = normalizeWorkoutName(item);
+      if (!clean) continue;
+      const key = clean.toLowerCase();
+      if (!seen.has(key)) {
+        seen.add(key);
+        out.push(clean);
+      }
+    }
+    return out;
+  }
+
   function cloneExerciseEntry(ex) {
-    return {
+    const cloned = {
       name: ex.name,
       setType: ex.setType || 'normal',
       repMin: ex.repMin !== undefined ? ex.repMin : null,
       repMax: ex.repMax !== undefined ? ex.repMax : null,
-      sets: Array.isArray(ex.sets) ? ex.sets.map((b) => ({ ...b })) : []
+      sets: Array.isArray(ex.sets) ? ex.sets.map((b) => ({ ...b })) : [],
+      alternatives: normalizeAltsArray(ex.alternatives, ex.name)
     };
+    if (typeof ex.swappedFrom === 'string' && ex.swappedFrom.trim()) {
+      cloned.swappedFrom = ex.swappedFrom;
+    }
+    return cloned;
   }
 
   function syncExercisePrimaryFields(ex) {
@@ -560,7 +791,17 @@
         .filter(Boolean);
     }
 
-    const entry = { name: clean, setType, repMin, repMax, sets: normalizedSets };
+    const entry = {
+      name: clean,
+      setType,
+      repMin,
+      repMax,
+      sets: normalizedSets,
+      alternatives: normalizeAltsArray(item.alternatives, clean)
+    };
+    if (typeof item.swappedFrom === 'string' && item.swappedFrom.trim()) {
+      entry.swappedFrom = normalizeWorkoutName(item.swappedFrom);
+    }
     syncExercisePrimaryFields(entry);
     return entry;
   }
@@ -993,6 +1234,305 @@
   function saveWeeklyCheckins() {
     localStorage.setItem(WEEKLY_CHECKINS_KEY, JSON.stringify(weeklyCheckins));
     scheduleCloudSync();
+  }
+
+  function loadCustomAlts() {
+    try {
+      const raw = localStorage.getItem(CUSTOM_ALTS_KEY);
+      if (!raw) return {};
+      const parsed = JSON.parse(raw);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+      const out = {};
+      for (const [k, v] of Object.entries(parsed)) {
+        const cleanKey = normalizeWorkoutName(k).toLowerCase();
+        const list = normalizeAltsArray(v, cleanKey);
+        if (cleanKey && list.length > 0) out[cleanKey] = list;
+      }
+      return out;
+    } catch {
+      return {};
+    }
+  }
+
+  function saveCustomAlts() {
+    localStorage.setItem(CUSTOM_ALTS_KEY, JSON.stringify(customAlts));
+    scheduleCloudSync();
+  }
+
+  function findAlternativeGroup(workoutName) {
+    const clean = normalizeWorkoutName(String(workoutName || ''));
+    if (!clean) return null;
+    for (const grp of EXERCISE_ALTERNATIVE_GROUPS) {
+      if (grp.pattern.test(clean)) return grp;
+    }
+    return null;
+  }
+
+  function addCustomAlternativeForExercise(baseName, altName) {
+    const cleanBase = normalizeWorkoutName(String(baseName || ''));
+    const cleanAlt = normalizeWorkoutName(String(altName || ''));
+    if (!cleanBase || !cleanAlt || cleanBase.toLowerCase() === cleanAlt.toLowerCase()) return false;
+
+    const baseKey = cleanBase.toLowerCase();
+    const current = Array.isArray(customAlts[baseKey]) ? customAlts[baseKey] : [];
+    if (!current.some((x) => x.toLowerCase() === cleanAlt.toLowerCase())) {
+      customAlts[baseKey] = [cleanAlt, ...current];
+      saveCustomAlts();
+    }
+    return true;
+  }
+
+  function removeCustomAlternativeForExercise(baseName, altName) {
+    const baseKey = normalizeWorkoutName(String(baseName || '')).toLowerCase();
+    const altKey = normalizeWorkoutName(String(altName || '')).toLowerCase();
+    if (!baseKey || !altKey) return;
+
+    if (Array.isArray(customAlts[baseKey])) {
+      customAlts[baseKey] = customAlts[baseKey].filter((x) => x.toLowerCase() !== altKey);
+      if (customAlts[baseKey].length === 0) delete customAlts[baseKey];
+      saveCustomAlts();
+    }
+
+    // Also remove from matching template exercise if stored there
+    let tplChanged = false;
+    for (const tpl of templates) {
+      if (!tpl || !Array.isArray(tpl.exercises)) continue;
+      for (const ex of tpl.exercises) {
+        if (ex && ex.name.toLowerCase() === baseKey && Array.isArray(ex.alternatives)) {
+          const before = ex.alternatives.length;
+          ex.alternatives = ex.alternatives.filter((x) => x.toLowerCase() !== altKey);
+          if (ex.alternatives.length !== before) {
+            tpl.updatedAt = new Date().toISOString();
+            tplChanged = true;
+          }
+        }
+      }
+    }
+    if (tplChanged) saveTemplates();
+  }
+
+  function getAlternativesForExercise(currentName, baseName = null, planIndex = null) {
+    const cleanCur = normalizeWorkoutName(String(currentName || ''));
+    const cleanBase = normalizeWorkoutName(String(baseName || cleanCur));
+    const curKey = cleanCur.toLowerCase();
+    const baseKey = cleanBase.toLowerCase();
+
+    const group = findAlternativeGroup(cleanBase) || findAlternativeGroup(cleanCur);
+    const seen = new Set([curKey]);
+    if (baseKey) seen.add(baseKey);
+
+    const savedAndRecent = [];
+    const pushSavedOrRecent = (name, source, removable = false) => {
+      const clean = normalizeWorkoutName(name);
+      if (!clean) return;
+      const key = clean.toLowerCase();
+      if (seen.has(key)) return;
+      seen.add(key);
+      savedAndRecent.push({ name: clean, source, removable });
+    };
+
+    // 1. Template-defined custom alternatives (activePlan slot or saved template)
+    if (planIndex !== null && activePlan && activePlan.exercises[planIndex]) {
+      const slotAlts = activePlan.exercises[planIndex].alternatives || [];
+      slotAlts.forEach((a) => pushSavedOrRecent(a, 'saved', true));
+    }
+    const tplCfg = findTemplateExerciseConfig(baseKey) || findTemplateExerciseConfig(curKey);
+    if (tplCfg && Array.isArray(tplCfg.alternatives)) {
+      tplCfg.alternatives.forEach((a) => pushSavedOrRecent(a, 'saved', true));
+    }
+
+    // 2. Global user custom alternatives for base or current exercise
+    if (Array.isArray(customAlts[baseKey])) {
+      customAlts[baseKey].forEach((a) => pushSavedOrRecent(a, 'saved', true));
+    }
+    if (curKey !== baseKey && Array.isArray(customAlts[curKey])) {
+      customAlts[curKey].forEach((a) => pushSavedOrRecent(a, 'saved', true));
+    }
+
+    // 3. User's own logged history exercises that belong to the same target muscle group
+    if (group) {
+      const loggedWorkouts = getUniqueWorkouts();
+      for (const w of loggedWorkouts) {
+        if (group.pattern.test(w)) {
+          pushSavedOrRecent(w, 'recent', false);
+        }
+      }
+    }
+
+    // 4. Built-in same-muscle alternatives
+    const builtIn = [];
+    if (group) {
+      for (const m of group.moves) {
+        const clean = normalizeWorkoutName(m);
+        const key = clean.toLowerCase();
+        if (seen.has(key)) continue;
+        seen.add(key);
+        builtIn.push({ name: clean, source: 'builtin', removable: false });
+      }
+    }
+
+    return {
+      groupLabel: group ? group.label : '',
+      savedAndRecent,
+      builtIn
+    };
+  }
+
+  function renderSwapModalContent() {
+    if (!swapModalContext || !swapAlternativesList) return;
+    const { currentName, baseName, planIndex } = swapModalContext;
+    const data = getAlternativesForExercise(currentName, baseName, planIndex);
+
+    if (swapMuscleBadge) {
+      if (data.groupLabel) {
+        swapMuscleBadge.textContent = data.groupLabel;
+        swapMuscleBadge.classList.remove('hidden');
+      } else {
+        swapMuscleBadge.classList.add('hidden');
+      }
+    }
+    if (swapModalSubtitle) {
+      swapModalSubtitle.textContent = `Current: ${currentName}`;
+    }
+
+    // Restore original button if currently swapped from a template move
+    if (swapRestoreBar) {
+      if (baseName && baseName.toLowerCase() !== currentName.toLowerCase()) {
+        swapRestoreBar.innerHTML = `
+          <button type="button" class="secondary-btn small full-width" data-swap-pick="${escapeHtml(baseName)}">
+            ↩ Back to original: ${escapeHtml(baseName)}
+          </button>
+        `;
+        swapRestoreBar.classList.remove('hidden');
+      } else {
+        swapRestoreBar.classList.add('hidden');
+        swapRestoreBar.innerHTML = '';
+      }
+    }
+
+    const renderOptionCard = (opt) => {
+      const ref = getLastSessionReference(opt.name);
+      const lastText = ref
+        ? `Last: ${formatWeight(ref.set.weight)}${escapeHtml(ref.set.unit || 'kg')} × ${ref.set.reps}`
+        : 'New';
+      const badgeHtml =
+        opt.source === 'saved'
+          ? '<span class="swap-source-tag saved">Saved</span>'
+          : opt.source === 'recent'
+            ? '<span class="swap-source-tag recent">Logged Before</span>'
+            : '';
+      const delBtnHtml = opt.removable
+        ? `<button type="button" class="tpl-ctrl-btn danger" data-swap-del="${escapeHtml(opt.name)}" aria-label="Remove saved alternative">✕</button>`
+        : '';
+
+      return `
+        <div class="swap-option-card" data-swap-pick="${escapeHtml(opt.name)}" role="button" tabindex="0">
+          <div class="swap-option-left">
+            <span class="swap-option-name">${escapeHtml(opt.name)}</span>
+            ${badgeHtml ? `<div class="swap-option-tags">${badgeHtml}</div>` : ''}
+          </div>
+          <div class="swap-option-right">
+            <span class="swap-option-last">${lastText}</span>
+            ${delBtnHtml}
+          </div>
+        </div>
+      `;
+    };
+
+    const sections = [];
+    if (data.savedAndRecent.length > 0) {
+      sections.push(`
+        <div class="swap-section-group">
+          <div class="swap-section-label">Your Saved &amp; Logged Alternatives</div>
+          ${data.savedAndRecent.map(renderOptionCard).join('')}
+        </div>
+      `);
+    }
+    if (data.builtIn.length > 0) {
+      const lbl = data.groupLabel ? `${data.groupLabel} Moves` : 'Suggested Alternatives';
+      sections.push(`
+        <div class="swap-section-group">
+          <div class="swap-section-label">${escapeHtml(lbl)}</div>
+          ${data.builtIn.map(renderOptionCard).join('')}
+        </div>
+      `);
+    }
+
+    if (sections.length === 0) {
+      swapAlternativesList.innerHTML = `
+        <div class="empty-state" style="padding:20px 14px">
+          <div class="empty-title">No presets for "${escapeHtml(currentName)}" yet</div>
+          <div class="empty-desc">Add your gym's alternative machine or exercise below — it will be saved for 1-tap swapping next time.</div>
+        </div>
+      `;
+    } else {
+      swapAlternativesList.innerHTML = sections.join('');
+    }
+  }
+
+  function openSwapModal(workoutName, planIndex = null) {
+    if (!swapExerciseModal) return;
+    const cleanName = normalizeWorkoutName(String(workoutName || workoutInput.value || ''));
+    if (!cleanName) {
+      showToast('Enter or select a workout first');
+      return;
+    }
+
+    let resolvedPlanIdx = planIndex;
+    let baseName = cleanName;
+    if (activePlan && Array.isArray(activePlan.exercises)) {
+      if (resolvedPlanIdx === null) {
+        const matchedIdx = activePlan.exercises.findIndex(
+          (ex) => ex.name.toLowerCase() === cleanName.toLowerCase()
+        );
+        if (matchedIdx !== -1) resolvedPlanIdx = matchedIdx;
+      }
+      if (resolvedPlanIdx !== null && activePlan.exercises[resolvedPlanIdx]) {
+        const slot = activePlan.exercises[resolvedPlanIdx];
+        baseName = slot.swappedFrom || slot.name;
+      }
+    }
+
+    swapModalContext = {
+      currentName: cleanName,
+      baseName,
+      planIndex: resolvedPlanIdx
+    };
+    if (swapCustomInput) swapCustomInput.value = '';
+    renderSwapModalContent();
+    swapExerciseModal.classList.remove('hidden');
+  }
+
+  function closeSwapModal() {
+    if (swapExerciseModal) swapExerciseModal.classList.add('hidden');
+    swapModalContext = null;
+  }
+
+  function applyExerciseSwap(targetName) {
+    const cleanTarget = normalizeWorkoutName(String(targetName || ''));
+    if (!cleanTarget) return;
+
+    const ctx = swapModalContext;
+    closeSwapModal();
+
+    if (ctx && ctx.planIndex !== null && activePlan && activePlan.exercises[ctx.planIndex]) {
+      const slot = activePlan.exercises[ctx.planIndex];
+      const originalName = slot.swappedFrom || slot.name;
+      slot.name = cleanTarget;
+      if (cleanTarget.toLowerCase() === originalName.toLowerCase()) {
+        delete slot.swappedFrom;
+      } else {
+        slot.swappedFrom = originalName;
+      }
+      saveActivePlan();
+      selectPlanExercise(ctx.planIndex, false);
+      showToast(`Swapped → ${cleanTarget}`);
+      return;
+    }
+
+    userClearedWorkout = false;
+    prefillFromWorkout(cleanTarget);
+    showToast(`Swapped → ${cleanTarget}`);
   }
 
   function loadCloudConfig() {
@@ -1782,7 +2322,16 @@
   }
 
   function updateClearWorkoutBtn() {
-    clearWorkoutBtn.classList.toggle('hidden', workoutInput.value.trim().length === 0);
+    const val = workoutInput.value.trim();
+    const isEmpty = val.length === 0;
+    clearWorkoutBtn.classList.toggle('hidden', isEmpty);
+    if (swapWorkoutBtn) {
+      swapWorkoutBtn.classList.toggle('hidden', isEmpty);
+      if (!isEmpty) {
+        const grp = findAlternativeGroup(val);
+        swapWorkoutBtn.textContent = grp ? `⇄ Swap · ${grp.label}` : '⇄ Swap';
+      }
+    }
   }
 
   function prefillFromWorkout(workoutName) {
@@ -2159,17 +2708,25 @@
         }
         const targetMetaHtml = renderExerciseTargetMetaHtml(ex);
 
+        const swappedHtml = ex.swappedFrom
+          ? `<div class="plan-swapped-tag">⇄ Swapped from ${escapeHtml(ex.swappedFrom)}</div>`
+          : '';
+
         return `
           <div class="plan-row ${isDone ? 'done' : ''} ${isCurrent ? 'current' : ''}" data-plan-index="${idx}">
             <div class="plan-row-left">
               <button type="button" class="plan-check-btn" data-plan-check="${escapeHtml(exName)}" aria-label="Toggle exercise done">${isDone ? '✓' : idx + 1}</button>
               <div class="plan-row-info">
                 <div class="plan-row-workout">${escapeHtml(exName)}</div>
+                ${swappedHtml}
                 ${targetMetaHtml ? `<div class="plan-row-targets">${targetMetaHtml}</div>` : ''}
                 <div class="plan-row-meta">${refText}</div>
               </div>
             </div>
-            <span class="plan-sets-count ${countClass}">${countLabel}</span>
+            <div class="plan-row-right">
+              <button type="button" class="plan-swap-btn" data-plan-swap="${idx}" title="Alternative moves" aria-label="Swap ${escapeHtml(exName)}">⇄</button>
+              <span class="plan-sets-count ${countClass}">${countLabel}</span>
+            </div>
           </div>
         `;
       })
@@ -2311,6 +2868,14 @@
             `<button type="button" class="tpl-preset-pill ${activePresetId === p.id ? 'active' : ''}" data-tpl-preset="${idx}:${p.id}" title="${escapeHtml(p.title)}">${p.label}</button>`
         ).join('');
 
+        const altList = Array.isArray(ex.alternatives) ? ex.alternatives : [];
+        const altChipsHtml = altList
+          .map(
+            (altName, aIdx) =>
+              `<span class="tpl-alt-chip">${escapeHtml(altName)}<button type="button" class="tpl-alt-chip-del" data-tpl-del-alt="${idx}:${aIdx}" aria-label="Remove alternative">✕</button></span>`
+          )
+          .join('');
+
         return `
           <div class="tpl-editor-item">
             <div class="tpl-editor-top">
@@ -2337,6 +2902,11 @@
             <div class="tpl-editor-footer">
               <button type="button" class="tpl-add-block-btn" data-tpl-add-block="${idx}" ${blocks.length >= 10 ? 'disabled' : ''}>+ Block</button>
               <div class="tpl-preset-group" role="group" aria-label="Quick set presets">${presetsHtml}</div>
+            </div>
+            <div class="tpl-alts-row">
+              ${altList.length > 0 ? '<span class="tpl-alts-label">Alt:</span>' : ''}
+              ${altChipsHtml}
+              <button type="button" class="tpl-alt-add-btn" data-tpl-add-alt="${idx}">+ Alt move</button>
             </div>
           </div>
         `;
@@ -3041,8 +3611,9 @@
       name: tpl.name,
       color: tpl.color,
       exercises: tpl.exercises.map((ex) => {
+        const alts = Array.isArray(ex.alternatives) && ex.alternatives.length > 0 ? ex.alternatives : null;
         if (Array.isArray(ex.sets) && ex.sets.length > 0) {
-          return {
+          const obj = {
             name: ex.name,
             sets: ex.sets.map((b) => ({
               type: b.type || 'normal',
@@ -3051,13 +3622,17 @@
               repMax: b.repMax !== undefined ? b.repMax : null
             }))
           };
+          if (alts) obj.alternatives = alts;
+          return obj;
         }
-        return {
+        const obj = {
           name: ex.name,
           setType: ex.setType || 'normal',
           repMin: ex.repMin !== undefined ? ex.repMin : null,
           repMax: ex.repMax !== undefined ? ex.repMax : null
         };
+        if (alts) obj.alternatives = alts;
+        return obj;
       })
     };
     const ok = await copyTextToClipboard(JSON.stringify(cleanPayload, null, 2));
@@ -3090,7 +3665,7 @@
     if (weighinPromptShownForDate === todayKey) return;
 
     // Don't interrupt if another modal is currently open
-    const anyModalOpen = [editModal, saveTemplateModal, importTemplateModal, mergeExerciseModal, cloudModal, backupModal].some(
+    const anyModalOpen = [editModal, saveTemplateModal, importTemplateModal, swapExerciseModal, mergeExerciseModal, cloudModal, backupModal].some(
       (m) => m && !m.classList.contains('hidden')
     );
     if (anyModalOpen) return;
@@ -5555,7 +6130,8 @@
       templates,
       dayNames,
       checkins,
-      weeklyCheckins
+      weeklyCheckins,
+      customAlts
     };
   }
 
@@ -5707,6 +6283,21 @@
           }
         }
         saveWeeklyCheckins();
+      }
+
+      // Import custom alternatives
+      if (parsed.customAlts && typeof parsed.customAlts === 'object' && !Array.isArray(parsed.customAlts)) {
+        for (const [k, v] of Object.entries(parsed.customAlts)) {
+          const cleanKey = normalizeWorkoutName(k).toLowerCase();
+          const incomingAlts = normalizeAltsArray(v, cleanKey);
+          if (cleanKey && incomingAlts.length > 0) {
+            customAlts[cleanKey] = normalizeAltsArray(
+              [...(customAlts[cleanKey] || []), ...incomingAlts],
+              cleanKey
+            );
+          }
+        }
+        saveCustomAlts();
       }
 
       return added;
@@ -5970,6 +6561,15 @@
           }
         }
 
+        customAlts = {};
+        if (parsed.customAlts && typeof parsed.customAlts === 'object' && !Array.isArray(parsed.customAlts)) {
+          for (const [k, v] of Object.entries(parsed.customAlts)) {
+            const cleanKey = normalizeWorkoutName(k).toLowerCase();
+            const list = normalizeAltsArray(v, cleanKey);
+            if (cleanKey && list.length > 0) customAlts[cleanKey] = list;
+          }
+        }
+
         if (parsed.settings && typeof parsed.settings === 'object' && !Array.isArray(parsed.settings)) {
           if (parsed.settings.unit === 'lb' || parsed.settings.unit === 'kg') {
             settings.unit = parsed.settings.unit;
@@ -6062,6 +6662,18 @@
             }
           }
         }
+        if (parsed.customAlts && typeof parsed.customAlts === 'object' && !Array.isArray(parsed.customAlts)) {
+          for (const [k, v] of Object.entries(parsed.customAlts)) {
+            const cleanKey = normalizeWorkoutName(k).toLowerCase();
+            const incomingAlts = normalizeAltsArray(v, cleanKey);
+            if (cleanKey && incomingAlts.length > 0) {
+              customAlts[cleanKey] = normalizeAltsArray(
+                [...(customAlts[cleanKey] || []), ...incomingAlts],
+                cleanKey
+              );
+            }
+          }
+        }
       }
 
       // Sync activePlan exercises/color if its template was edited on PC/other device
@@ -6086,6 +6698,7 @@
       saveDayNames();
       saveCheckins();
       saveWeeklyCheckins();
+      saveCustomAlts();
     } finally {
       suppressAutoSync = false;
     }
@@ -6425,12 +7038,14 @@
     dayNames = {};
     checkins = {};
     weeklyCheckins = {};
+    customAlts = {};
     activePlan = null;
     saveSets();
     saveTemplates();
     saveDayNames();
     saveCheckins();
     saveWeeklyCheckins();
+    saveCustomAlts();
     saveActivePlan();
     backupModal.classList.add('hidden');
     refreshActiveView();
@@ -6557,6 +7172,56 @@
         repsInput.value = applyBtn.dataset.applyReps;
         renderBackoffCalculator();
         showToast(`Target applied · ${applyBtn.dataset.applyWeight} × ${applyBtn.dataset.applyReps}`);
+      });
+    }
+
+    if (swapWorkoutBtn) {
+      swapWorkoutBtn.addEventListener('click', () => {
+        openSwapModal(workoutInput.value, null);
+      });
+    }
+    if (swapCloseBtn) {
+      swapCloseBtn.addEventListener('click', closeSwapModal);
+    }
+    if (swapExerciseModal) {
+      swapExerciseModal.addEventListener('click', (e) => {
+        if (e.target === swapExerciseModal) closeSwapModal();
+      });
+    }
+    if (swapRestoreBar) {
+      swapRestoreBar.addEventListener('click', (e) => {
+        const btn = e.target.closest('[data-swap-pick]');
+        if (btn) applyExerciseSwap(btn.dataset.swapPick);
+      });
+    }
+    if (swapAlternativesList) {
+      swapAlternativesList.addEventListener('click', (e) => {
+        const delBtn = e.target.closest('[data-swap-del]');
+        if (delBtn && swapModalContext) {
+          e.stopPropagation();
+          removeCustomAlternativeForExercise(swapModalContext.baseName, delBtn.dataset.swapDel);
+          renderSwapModalContent();
+          showToast('Removed saved alternative');
+          return;
+        }
+        const pickCard = e.target.closest('[data-swap-pick]');
+        if (pickCard) {
+          applyExerciseSwap(pickCard.dataset.swapPick);
+        }
+      });
+    }
+    if (swapAddForm) {
+      swapAddForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        if (!swapModalContext) return;
+        const customName = normalizeWorkoutName(swapCustomInput ? swapCustomInput.value : '');
+        if (!customName) {
+          if (swapCustomInput) swapCustomInput.focus();
+          showToast('Enter an alternative exercise name');
+          return;
+        }
+        addCustomAlternativeForExercise(swapModalContext.baseName, customName);
+        applyExerciseSwap(customName);
       });
     }
 
@@ -6901,6 +7566,39 @@
         }
         return;
       }
+      const addAltBtn = e.target.closest('[data-tpl-add-alt]');
+      if (addAltBtn) {
+        const idx = parseInt(addAltBtn.dataset.tplAddAlt, 10);
+        const ex = pendingTemplateExercises[idx];
+        if (!ex) return;
+        const entered = window.prompt(`Add an alternative move for "${ex.name}" (e.g. Incline Dumbbell Press):`);
+        const cleanAlt = normalizeWorkoutName(String(entered || ''));
+        if (!cleanAlt) return;
+        if (cleanAlt.toLowerCase() === ex.name.toLowerCase()) {
+          showToast('Same as main exercise');
+          return;
+        }
+        if (!Array.isArray(ex.alternatives)) ex.alternatives = [];
+        if (!ex.alternatives.some((a) => a.toLowerCase() === cleanAlt.toLowerCase())) {
+          ex.alternatives.push(cleanAlt);
+          renderTemplateEditorExercises();
+        } else {
+          showToast('Already added');
+        }
+        return;
+      }
+      const delAltBtn = e.target.closest('[data-tpl-del-alt]');
+      if (delAltBtn) {
+        const [idxStr, aIdxStr] = delAltBtn.dataset.tplDelAlt.split(':');
+        const idx = parseInt(idxStr, 10);
+        const aIdx = parseInt(aIdxStr, 10);
+        const ex = pendingTemplateExercises[idx];
+        if (ex && Array.isArray(ex.alternatives)) {
+          ex.alternatives.splice(aIdx, 1);
+          renderTemplateEditorExercises();
+        }
+        return;
+      }
       const removeBtn = e.target.closest('[data-tpl-remove]');
       if (removeBtn) {
         const idx = parseInt(removeBtn.dataset.tplRemove, 10);
@@ -6990,6 +7688,15 @@
     });
 
     activePlanList.addEventListener('click', (e) => {
+      const swapBtn = e.target.closest('[data-plan-swap]');
+      if (swapBtn) {
+        e.stopPropagation();
+        const idx = parseInt(swapBtn.dataset.planSwap, 10);
+        if (activePlan && activePlan.exercises[idx]) {
+          openSwapModal(activePlan.exercises[idx].name, idx);
+        }
+        return;
+      }
       const checkBtn = e.target.closest('[data-plan-check]');
       if (checkBtn) {
         e.stopPropagation();

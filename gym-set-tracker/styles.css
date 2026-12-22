@@ -3602,6 +3602,276 @@ body {
   }
 }
 
+/* Exercise Swap / Alternatives (v2.28) */
+.workout-label-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.swap-pill-btn {
+  appearance: none;
+  border: 1px solid var(--backoff-border);
+  background: var(--backoff-bg);
+  color: var(--backoff-color);
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 4px 10px;
+  border-radius: 999px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  transition: background 0.14s ease, color 0.14s ease, transform 0.1s ease;
+}
+
+.swap-pill-btn:active {
+  background: var(--backoff-color);
+  color: #000000;
+  transform: scale(0.97);
+}
+
+.plan-row-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.plan-swap-btn {
+  appearance: none;
+  border: 1px solid var(--border-strong);
+  background: var(--surface);
+  color: var(--backoff-color);
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+
+.plan-swap-btn:active {
+  background: var(--backoff-bg);
+  border-color: var(--backoff-border);
+}
+
+.plan-swapped-tag {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--backoff-color);
+}
+
+.swap-title-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.swap-muscle-badge {
+  font-size: 10.5px;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--backoff-bg);
+  border: 1px solid var(--backoff-border);
+  color: var(--backoff-color);
+}
+
+.swap-restore-bar {
+  margin-bottom: 12px;
+}
+
+.swap-options-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  max-height: 48dvh;
+  overflow-y: auto;
+  padding-right: 2px;
+  margin-bottom: 14px;
+}
+
+.swap-section-group {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.swap-section-label {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-muted);
+  padding-left: 2px;
+}
+
+.swap-option-card {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 13px;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  color: var(--text);
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.14s ease, background 0.14s ease, transform 0.1s ease;
+}
+
+.swap-option-card:active {
+  background: var(--surface-pressed);
+  border-color: var(--backoff-color);
+  transform: scale(0.99);
+}
+
+.swap-option-card.is-current {
+  border-color: var(--top-border);
+  background: rgba(245, 158, 11, 0.08);
+}
+
+.swap-option-left {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+  flex: 1;
+}
+
+.swap-option-name {
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--text);
+  line-height: 1.25;
+}
+
+.swap-option-tags {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  font-size: 11.5px;
+  color: var(--text-secondary);
+}
+
+.swap-source-tag {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: 1px 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  color: var(--text-secondary);
+}
+
+.swap-source-tag.saved {
+  background: var(--top-bg);
+  color: var(--top-color);
+}
+
+.swap-source-tag.recent {
+  background: rgba(34, 197, 94, 0.14);
+  color: #4ade80;
+}
+
+.swap-option-right {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.swap-option-last {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-secondary);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.swap-add-form {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border);
+}
+
+.swap-add-btn {
+  width: auto;
+  padding: 11px 14px;
+  font-size: 14px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.tpl-alts-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding-top: 4px;
+}
+
+.tpl-alts-label {
+  font-size: 11px;
+  font-weight: 700;
+  color: var(--text-muted);
+}
+
+.tpl-alt-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--backoff-color);
+  background: var(--backoff-bg);
+  border: 1px solid var(--backoff-border);
+  border-radius: 999px;
+  padding: 2px 8px;
+}
+
+.tpl-alt-chip-del {
+  appearance: none;
+  border: none;
+  background: none;
+  color: inherit;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 0 2px;
+  cursor: pointer;
+  opacity: 0.78;
+}
+
+.tpl-alt-add-btn {
+  appearance: none;
+  border: 1px dashed var(--border-strong);
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+
+.tpl-alt-add-btn:active {
+  background: var(--surface-pressed);
+  color: var(--text);
+}
+
 .hidden {
   display: none !important;
 }
