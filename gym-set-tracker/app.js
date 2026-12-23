@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = 'v2.30';
+  const APP_VERSION = 'v2.31';
   const STORAGE_KEY = 'ironlog_sets_v1';
   const SETTINGS_KEY = 'ironlog_settings_v1';
   const TEMPLATES_KEY = 'ironlog_templates_v1';
@@ -1200,10 +1200,105 @@
     return `--tpl-color:${c.hex};--tpl-bg:${c.bg};--tpl-border:${c.border};`;
   }
 
+  const DEFAULT_ROUTINE_COLOR_MAP = {
+    push1: 'amber',
+    pusha: 'amber',
+    push: 'amber',
+    pull1: 'blue',
+    pulla: 'blue',
+    pull: 'blue',
+    leg: 'green',
+    leg1: 'green',
+    lega: 'green',
+    lower: 'green',
+    lowera: 'green',
+    push2: 'rose',
+    pushb: 'rose',
+    pull2: 'purple',
+    pullb: 'purple',
+    leg2: 'teal',
+    legb: 'teal',
+    lowerb: 'teal',
+    upper: 'amber',
+    uppera: 'amber',
+    upperb: 'purple',
+    arms: 'teal',
+    arm: 'teal'
+  };
+
+  function normalizeRoutineKey(dayName) {
+    const clean = String(dayName || '').trim().toLowerCase().replace(/[\s_-]+/g, '');
+    if (!clean) return '';
+    if (clean === 'legs') return 'leg';
+    return clean;
+  }
+
+  function getCanonicalRoutineDisplayName(dayName) {
+    const clean = normalizeWorkoutName(String(dayName || ''));
+    if (!clean) return '';
+    const key = normalizeRoutineKey(clean);
+    const matchedTpl = templates.find((t) => normalizeRoutineKey(t.name) === key);
+    return matchedTpl ? matchedTpl.name : clean;
+  }
+
+  function buildDistinctRoutineColorMap() {
+    // Collect all canonical routine keys in stable order (templates first, then logged dayNames)
+    const orderedKeys = [];
+    const seen = new Set();
+    const preferredColorByKey = new Map();
+
+    for (const tpl of templates) {
+      const key = normalizeRoutineKey(tpl.name);
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      orderedKeys.push(key);
+      if (TEMPLATE_COLORS.some((c) => c.id === tpl.color)) {
+        preferredColorByKey.set(key, tpl.color);
+      }
+    }
+
+    const sortedDayKeys = Object.keys(dayNames).sort();
+    for (const dk of sortedDayKeys) {
+      const key = normalizeRoutineKey(dayNames[dk]);
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      orderedKeys.push(key);
+    }
+
+    // Sort keys so Push1/Pull1/Leg/Push2/Pull2 always resolve predictably
+    orderedKeys.sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+
+    const usedColors = new Set();
+    const result = new Map(); // canonicalKey -> colorMeta
+
+    for (const key of orderedKeys) {
+      const tplPref = preferredColorByKey.get(key);
+      const defPref = DEFAULT_ROUTINE_COLOR_MAP[key];
+      let chosenId = null;
+
+      if (tplPref && !usedColors.has(tplPref)) {
+        chosenId = tplPref;
+      } else if (defPref && !usedColors.has(defPref)) {
+        chosenId = defPref;
+      } else {
+        const unused = TEMPLATE_COLORS.find((c) => !usedColors.has(c.id));
+        chosenId = unused ? unused.id : tplPref || defPref || TEMPLATE_COLORS[result.size % TEMPLATE_COLORS.length].id;
+      }
+
+      usedColors.add(chosenId);
+      result.set(key, getColorMeta(chosenId));
+    }
+
+    return result;
+  }
+
   function getColorForWorkoutDayName(dayName) {
-    if (!dayName) return TEMPLATE_COLORS[0];
-    const match = templates.find((t) => t.name.toLowerCase() === dayName.toLowerCase());
-    return getColorMeta(match ? match.color : 'amber');
+    const key = normalizeRoutineKey(dayName);
+    if (!key) return TEMPLATE_COLORS[0];
+    const colorMap = buildDistinctRoutineColorMap();
+    if (colorMap.has(key)) return colorMap.get(key);
+    const defId = DEFAULT_ROUTINE_COLOR_MAP[key];
+    return getColorMeta(defId || 'amber');
   }
 
   function loadTemplates() {
@@ -5832,9 +5927,10 @@
         unnamedCount++;
         continue;
       }
-      const key = name.toLowerCase();
+      const key = normalizeRoutineKey(name);
+      const displayLabel = getCanonicalRoutineDisplayName(name);
       if (!routineMap.has(key)) {
-        routineMap.set(key, { key, label: name, count: 0 });
+        routineMap.set(key, { key, label: displayLabel, count: 0 });
       }
       routineMap.get(key).count++;
     }
@@ -5886,7 +5982,7 @@
     const q = historySearchQuery.trim().toLowerCase();
     const filtered = sets.filter((s) => {
       const dayRoutine = (dayNames[s.date] || '').trim();
-      const dayRoutineKey = dayRoutine.toLowerCase();
+      const dayRoutineKey = normalizeRoutineKey(dayRoutine);
 
       if (historyFilterType === '__unnamed__') {
         if (dayRoutineKey !== '') return false;
@@ -5895,7 +5991,7 @@
       }
 
       if (q) {
-        const matchRoutine = dayRoutineKey.includes(q);
+        const matchRoutine = dayRoutine.toLowerCase().includes(q) || dayRoutineKey.includes(normalizeRoutineKey(q));
         const matchWorkout = s.workout.toLowerCase().includes(q);
         const matchRemark = (s.remark || '').toLowerCase().includes(q);
         if (!matchRoutine && !matchWorkout && !matchRemark) return false;
@@ -6302,7 +6398,8 @@
       cells.push('<div class="cal-cell empty"></div>');
     }
 
-    const legendMap = new Map(); // label -> hex
+    const legendMap = new Map(); // canonicalKey -> { label, hex }
+    const routineColorMap = buildDistinctRoutineColorMap();
 
     for (let day = 1; day <= daysInMonth; day++) {
       const dk = `${monthPrefix}${String(day).padStart(2, '0')}`;
@@ -6315,13 +6412,17 @@
         ci.bodyweight !== '' &&
         Number.isFinite(Number(ci.bodyweight));
 
-      const rName = (dayNames[dk] || '').trim();
-      const color = getColorForWorkoutDayName(rName);
+      const rawRoutineName = (dayNames[dk] || '').trim();
+      const canonicalKey = normalizeRoutineKey(rawRoutineName);
+      const displayLabel = rawRoutineName ? getCanonicalRoutineDisplayName(rawRoutineName) : 'Workout';
+      const color = canonicalKey
+        ? routineColorMap.get(canonicalKey) || getColorForWorkoutDayName(rawRoutineName)
+        : TEMPLATE_COLORS[6]; // Silver for unnamed Workout
 
       if (trained) {
-        const legendLabel = rName || 'Workout';
-        if (!legendMap.has(legendLabel.toLowerCase())) {
-          legendMap.set(legendLabel.toLowerCase(), { label: legendLabel, hex: color.hex });
+        const legendKey = canonicalKey || '__unnamed__';
+        if (!legendMap.has(legendKey)) {
+          legendMap.set(legendKey, { label: displayLabel, hex: color.hex });
         }
       }
 
@@ -6352,7 +6453,10 @@
 
     calGrid.innerHTML = cells.join('');
 
-    const legendItems = Array.from(legendMap.values()).map(
+    const sortedLegend = Array.from(legendMap.values()).sort((a, b) =>
+      a.label.localeCompare(b.label, undefined, { numeric: true, sensitivity: 'base' })
+    );
+    const legendItems = sortedLegend.map(
       (item) =>
         `<span class="legend-item"><i class="seg-dot" style="background:${item.hex}"></i>${escapeHtml(item.label)}</span>`
     );
