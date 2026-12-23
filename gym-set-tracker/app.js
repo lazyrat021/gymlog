@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = 'v2.29';
+  const APP_VERSION = 'v2.30';
   const STORAGE_KEY = 'ironlog_sets_v1';
   const SETTINGS_KEY = 'ironlog_settings_v1';
   const TEMPLATES_KEY = 'ironlog_templates_v1';
@@ -10,6 +10,7 @@
   const CHECKINS_KEY = 'ironlog_checkins_v1';
   const WEEKLY_CHECKINS_KEY = 'ironlog_weekly_checkins_v1';
   const CUSTOM_ALTS_KEY = 'ironlog_custom_alts_v1';
+  const COACH_PLANS_KEY = 'ironlog_coach_plans_v1';
   const CLOUD_CONFIG_KEY = 'ironlog_cloud_v1';
   const CLOUD_BACKUP_FILE = 'ironlog-backup.json';
   const WEIGHIN_DISMISS_KEY = 'ironlog_weighin_dismiss_v1';
@@ -261,6 +262,7 @@
   let checkins = loadCheckins();
   let weeklyCheckins = loadWeeklyCheckins();
   let customAlts = loadCustomAlts();
+  let coachPlans = loadCoachPlans();
   let swapModalContext = null;
   let cloudConfig = loadCloudConfig();
   let cloudSyncTimer = null;
@@ -385,6 +387,7 @@
   const activePlanName = document.getElementById('active-plan-name');
   const activePlanProgress = document.getElementById('active-plan-progress');
   const togglePlanCollapseBtn = document.getElementById('toggle-plan-collapse-btn');
+  const activePlanCoachBanner = document.getElementById('active-plan-coach-banner');
   const activePlanCompact = document.getElementById('active-plan-compact');
   const activePlanList = document.getElementById('active-plan-list');
   const exitPlanBtn = document.getElementById('exit-plan-btn');
@@ -426,6 +429,15 @@
   const geminiPromptPreview = document.getElementById('gemini-prompt-preview');
   const copyGeminiBtn = document.getElementById('copy-gemini-btn');
   const copyOpenGeminiBtn = document.getElementById('copy-open-gemini-btn');
+  const openCoachImportBtn = document.getElementById('open-coach-import-btn');
+  const coachAdviceModal = document.getElementById('coach-advice-modal');
+  const coachCloseBtn = document.getElementById('coach-close-btn');
+  const coachAdviceForm = document.getElementById('coach-advice-form');
+  const copyCoachFormatPromptBtn = document.getElementById('copy-coach-format-prompt-btn');
+  const coachClearAllBtn = document.getElementById('coach-clear-all-btn');
+  const coachAdviceTextarea = document.getElementById('coach-advice-textarea');
+  const coachAdvicePreview = document.getElementById('coach-advice-preview');
+  const coachAdviceError = document.getElementById('coach-advice-error');
 
   const saveTemplateModal = document.getElementById('save-template-modal');
   const saveTemplateTitle = document.getElementById('save-template-title');
@@ -1301,6 +1313,530 @@
     scheduleCloudSync();
   }
 
+  // --- Gemini Coach Next-Session Weight Tuning ---
+  function normalizeCoachPlansObj(raw) {
+    const out = { routines: {}, exercises: {} };
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return out;
+    if (raw.routines && typeof raw.routines === 'object' && !Array.isArray(raw.routines)) {
+      for (const [k, v] of Object.entries(raw.routines)) {
+        const cleanKey = normalizeWorkoutName(k).toLowerCase();
+        if (cleanKey && v && typeof v === 'object' && typeof v.summary === 'string' && v.summary.trim()) {
+          out.routines[cleanKey] = {
+            routine: normalizeWorkoutName(v.routine || k),
+            summary: v.summary.trim(),
+            updatedAt: v.updatedAt || new Date().toISOString()
+          };
+        }
+      }
+    }
+    if (raw.exercises && typeof raw.exercises === 'object' && !Array.isArray(raw.exercises)) {
+      for (const [k, v] of Object.entries(raw.exercises)) {
+        const cleanKey = normalizeWorkoutName(k).toLowerCase();
+        if (!cleanKey || !v || typeof v !== 'object') continue;
+        const cleanName = normalizeWorkoutName(v.name || k);
+        const setsArr = Array.isArray(v.sets)
+          ? v.sets
+              .filter((b) => b && typeof b === 'object')
+              .map((b) => ({
+                type: ['top', 'backoff', 'normal'].includes(b.type) ? b.type : 'normal',
+                count: Number.isInteger(b.count) && b.count >= 1 && b.count <= 20 ? b.count : 1,
+                weight: Number.isFinite(Number(b.weight)) && Number(b.weight) >= 0 ? Number(b.weight) : null,
+                weightText: typeof b.weightText === 'string' ? b.weightText.trim() : '',
+                repMin: parseOptionalRepVal(b.repMin),
+                repMax: parseOptionalRepVal(b.repMax)
+              }))
+              .filter((b) => b.weight !== null || b.repMin !== null || b.repMax !== null)
+          : [];
+        const note = typeof v.note === 'string' ? v.note.trim() : '';
+        if (cleanName && (setsArr.length > 0 || note)) {
+          out.exercises[cleanKey] = {
+            name: cleanName,
+            routine: typeof v.routine === 'string' ? normalizeWorkoutName(v.routine) : '',
+            unit: v.unit === 'lb' ? 'lb' : 'kg',
+            sets: setsArr,
+            note,
+            updatedAt: v.updatedAt || new Date().toISOString()
+          };
+        }
+      }
+    }
+    return out;
+  }
+
+  function loadCoachPlans() {
+    try {
+      const raw = localStorage.getItem(COACH_PLANS_KEY);
+      if (!raw) return { routines: {}, exercises: {} };
+      return normalizeCoachPlansObj(JSON.parse(raw));
+    } catch {
+      return { routines: {}, exercises: {} };
+    }
+  }
+
+  function saveCoachPlans() {
+    localStorage.setItem(COACH_PLANS_KEY, JSON.stringify(coachPlans));
+    scheduleCloudSync();
+  }
+
+  function simplifyAlphaKey(str) {
+    return String(str || '').toLowerCase().replace(/[^a-z0-9\u4e00-\u9fff]+/g, '');
+  }
+
+  function findCoachAdviceForExercise(workoutName) {
+    const clean = normalizeWorkoutName(String(workoutName || ''));
+    if (!clean) return null;
+    const key = clean.toLowerCase();
+    if (coachPlans.exercises[key]) {
+      return { key, ...coachPlans.exercises[key] };
+    }
+    // Fuzzy fallback (e.g. "Lat Pulldown" vs "Lat Pull Down")
+    const simple = simplifyAlphaKey(clean);
+    if (!simple) return null;
+    for (const [k, val] of Object.entries(coachPlans.exercises)) {
+      const kSimple = simplifyAlphaKey(val.name || k);
+      if (kSimple === simple || (simple.length >= 6 && (kSimple.includes(simple) || simple.includes(kSimple)))) {
+        return { key: k, ...val };
+      }
+    }
+    return null;
+  }
+
+  function findCoachRoutineSummary(routineName) {
+    const clean = normalizeWorkoutName(String(routineName || ''));
+    if (!clean) return null;
+    const key = clean.toLowerCase();
+    if (coachPlans.routines[key]) {
+      return { key, ...coachPlans.routines[key] };
+    }
+    const simple = simplifyAlphaKey(clean);
+    for (const [k, val] of Object.entries(coachPlans.routines)) {
+      if (simplifyAlphaKey(val.routine || k) === simple) {
+        return { key: k, ...val };
+      }
+    }
+    return null;
+  }
+
+  function templateHasCoachAdvice(tpl) {
+    if (!tpl) return false;
+    if (findCoachRoutineSummary(tpl.name)) return true;
+    return Array.isArray(tpl.exercises) && tpl.exercises.some((ex) => Boolean(findCoachAdviceForExercise(ex.name)));
+  }
+
+  function formatCoachBlockMetric(blk, unit) {
+    const wStr = blk.weightText
+      ? `${blk.weightText} ${unit}`
+      : blk.weight !== null
+        ? `${formatWeight(blk.weight)} ${unit}`
+        : '';
+    const rStr = formatRepRange(blk, false);
+    if (wStr && rStr) return `${wStr} × ${rStr}`;
+    if (wStr) return wStr;
+    if (rStr) return `${rStr} reps`;
+    return '';
+  }
+
+  function formatCoachExerciseShortSummary(coachEx) {
+    if (!coachEx) return '';
+    const u = coachEx.unit || settings.unit;
+    if (Array.isArray(coachEx.sets) && coachEx.sets.length > 0) {
+      return coachEx.sets
+        .slice(0, 3)
+        .map((b) => {
+          const tag = b.type === 'top' ? 'Top ' : b.type === 'backoff' ? 'BO ' : '';
+          const m = formatCoachBlockMetric(b, u);
+          return `${tag}${m}`.trim();
+        })
+        .filter(Boolean)
+        .join(' · ');
+    }
+    return coachEx.note || '';
+  }
+
+  function buildCoachFormatPrompt() {
+    return [
+      '請把我剛才那份「下一次訓練重量與次數建議」轉換成 IronLog App 專用的純 JSON 程式碼區塊（動作名稱請與我的紀錄一致，不要加註解或尾隨逗號）：',
+      '',
+      '```json',
+      '{',
+      '  "routine": "Pull 1",',
+      '  "summary": "帶齊 Versa Gripps，總組數補回 14–15 組",',
+      '  "exercises": [',
+      '    {',
+      '      "name": "New tech combo Neutral Grip Row",',
+      '      "sets": [',
+      '        { "type": "top", "count": 2, "weight": 27.5, "repMin": 8, "repMax": 8 },',
+      '        { "type": "backoff", "count": 1, "weight": 22.5, "repMin": 10, "repMax": 12 }',
+      '      ],',
+      '      "note": "帶 Versa Gripps"',
+      '    }',
+      '  ]',
+      '}',
+      '```'
+    ].join('\n');
+  }
+
+  function parseFlexibleWeight(rawW) {
+    if (rawW === undefined || rawW === null || rawW === '') {
+      return { weight: null, weightText: '' };
+    }
+    if (typeof rawW === 'number' && Number.isFinite(rawW) && rawW >= 0) {
+      return { weight: Math.round(rawW * 100) / 100, weightText: '' };
+    }
+    if (typeof rawW === 'string') {
+      const cleaned = rawW.replace(/kg|lb|lbs|約/gi, '').trim();
+      const rangeMatch = cleaned.match(/^(\d+(?:\.\d+)?)\s*[-–~]\s*(\d+(?:\.\d+)?)$/);
+      if (rangeMatch) {
+        const low = parseFloat(rangeMatch[1]);
+        const high = parseFloat(rangeMatch[2]);
+        if (Number.isFinite(low) && Number.isFinite(high)) {
+          return { weight: low, weightText: `${formatWeight(low)}–${formatWeight(high)}` };
+        }
+      }
+      const numMatch = cleaned.match(/(\d+(?:\.\d+)?)/);
+      if (numMatch) {
+        const n = parseFloat(numMatch[1]);
+        if (Number.isFinite(n) && n >= 0) return { weight: Math.round(n * 100) / 100, weightText: '' };
+      }
+    }
+    return { weight: null, weightText: '' };
+  }
+
+  function parseFlexibleReps(repMinRaw, repMaxRaw, repsRaw) {
+    let repMin = parseOptionalRepVal(repMinRaw);
+    let repMax = parseOptionalRepVal(repMaxRaw);
+    if (repMin === null && repMax === null && repsRaw !== undefined && repsRaw !== null) {
+      if (typeof repsRaw === 'number' && Number.isInteger(repsRaw) && repsRaw >= 1 && repsRaw <= 999) {
+        repMin = repsRaw;
+        repMax = repsRaw;
+      } else if (typeof repsRaw === 'string') {
+        const cleaned = repsRaw.replace(/reps?|下/gi, '').trim();
+        const rm = cleaned.match(/^(\d+)\s*[-–~]\s*(\d+)$/);
+        if (rm) {
+          repMin = parseOptionalRepVal(rm[1]);
+          repMax = parseOptionalRepVal(rm[2]);
+        } else {
+          const single = cleaned.match(/(\d+)/);
+          if (single) {
+            const v = parseOptionalRepVal(single[1]);
+            repMin = v;
+            repMax = v;
+          }
+        }
+      }
+    }
+    if (repMin !== null && repMax !== null && repMin > repMax) {
+      const tmp = repMin;
+      repMin = repMax;
+      repMax = tmp;
+    }
+    return { repMin, repMax };
+  }
+
+  function extractJsonCandidateFromText(rawText) {
+    const trimmed = String(rawText || '').trim();
+    if (!trimmed) return null;
+
+    // 1. Scan all ```json ... ``` or ``` ... ``` code blocks (prefer last one containing "exercises")
+    const fenceRegex = /```(?:json)?\s*([\s\S]*?)```/gi;
+    const fencedBlocks = [];
+    let m;
+    while ((m = fenceRegex.exec(trimmed)) !== null) {
+      if (m[1] && m[1].trim()) fencedBlocks.push(m[1].trim());
+    }
+    for (let i = fencedBlocks.length - 1; i >= 0; i--) {
+      try {
+        const obj = JSON.parse(fencedBlocks[i]);
+        if (obj && typeof obj === 'object') return { ok: true, data: obj };
+      } catch {
+        // Keep checking other blocks
+      }
+    }
+    if (fencedBlocks.length > 0) {
+      try {
+        return { ok: true, data: JSON.parse(fencedBlocks[fencedBlocks.length - 1]) };
+      } catch (err) {
+        return { ok: false, error: `Invalid JSON inside code block: ${err.message}` };
+      }
+    }
+
+    // 2. Try direct JSON parse
+    try {
+      return { ok: true, data: JSON.parse(trimmed) };
+    } catch (directErr) {
+      // 3. Fallback: find outermost { ... } block inside pasted Gemini prose
+      const firstBrace = trimmed.indexOf('{');
+      const lastBrace = trimmed.lastIndexOf('}');
+      if (firstBrace !== -1 && lastBrace > firstBrace) {
+        try {
+          return { ok: true, data: JSON.parse(trimmed.slice(firstBrace, lastBrace + 1)) };
+        } catch (innerErr) {
+          return { ok: false, error: `Invalid JSON syntax: ${innerErr.message}` };
+        }
+      }
+      return { ok: false, error: `No valid JSON block found (${directErr.message}). Tap "Copy Format Prompt" and ask Gemini to output JSON.` };
+    }
+  }
+
+  function validateAndParseCoachJson(rawText) {
+    const extracted = extractJsonCandidateFromText(rawText);
+    if (!extracted) return { ok: false, error: 'Please paste Gemini reply or JSON first.' };
+    if (!extracted.ok) return extracted;
+
+    const parsed = extracted.data;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return { ok: false, error: 'JSON must be an object with an "exercises" array.' };
+    }
+
+    const routine = typeof parsed.routine === 'string'
+      ? normalizeWorkoutName(parsed.routine)
+      : typeof parsed.name === 'string'
+        ? normalizeWorkoutName(parsed.name)
+        : '';
+    const summary = typeof parsed.summary === 'string' ? parsed.summary.trim() : '';
+    const unit = parsed.unit === 'lb' ? 'lb' : settings.unit;
+
+    if (!Array.isArray(parsed.exercises) || parsed.exercises.length === 0) {
+      return { ok: false, error: '"exercises" must be a non-empty array of exercise recommendations.' };
+    }
+
+    const parsedExercises = [];
+    for (let i = 0; i < parsed.exercises.length; i++) {
+      const ex = parsed.exercises[i];
+      if (!ex || typeof ex !== 'object' || Array.isArray(ex)) {
+        return { ok: false, error: `Exercise #${i + 1}: must be an object with "name" and weight/rep advice.` };
+      }
+      const exName = normalizeWorkoutName(String(ex.name || ''));
+      if (!exName) {
+        return { ok: false, error: `Exercise #${i + 1}: missing "name".` };
+      }
+      const note = typeof ex.note === 'string' ? ex.note.trim() : '';
+      const exUnit = ex.unit === 'lb' ? 'lb' : ex.unit === 'kg' ? 'kg' : unit;
+
+      const blocks = [];
+      if (Array.isArray(ex.sets) && ex.sets.length > 0) {
+        for (const b of ex.sets) {
+          if (!b || typeof b !== 'object') continue;
+          const bTypeRaw = String(b.type || b.setType || 'normal').trim().toLowerCase();
+          const type = ['top', 'backoff', 'normal'].includes(bTypeRaw) ? bTypeRaw : 'normal';
+          const count = Number.isInteger(b.count) && b.count >= 1 && b.count <= 20 ? b.count : 1;
+          const wInfo = parseFlexibleWeight(b.weight);
+          const rInfo = parseFlexibleReps(b.repMin, b.repMax, b.reps);
+          if (wInfo.weight !== null || rInfo.repMin !== null || rInfo.repMax !== null) {
+            blocks.push({
+              type,
+              count,
+              weight: wInfo.weight,
+              weightText: wInfo.weightText,
+              repMin: rInfo.repMin,
+              repMax: rInfo.repMax
+            });
+          }
+        }
+      } else {
+        const sTypeRaw = String(ex.setType || ex.type || 'normal').trim().toLowerCase();
+        const type = ['top', 'backoff', 'normal'].includes(sTypeRaw) ? sTypeRaw : 'normal';
+        const wInfo = parseFlexibleWeight(ex.weight);
+        const rInfo = parseFlexibleReps(ex.repMin, ex.repMax, ex.reps);
+        if (wInfo.weight !== null || rInfo.repMin !== null || rInfo.repMax !== null) {
+          blocks.push({
+            type,
+            count: Number.isInteger(ex.count) && ex.count >= 1 ? ex.count : 1,
+            weight: wInfo.weight,
+            weightText: wInfo.weightText,
+            repMin: rInfo.repMin,
+            repMax: rInfo.repMax
+          });
+        }
+      }
+
+      if (blocks.length === 0 && !note) {
+        return { ok: false, error: `Exercise "${exName}": include at least one set target (weight/reps) or note.` };
+      }
+
+      parsedExercises.push({
+        name: exName,
+        routine,
+        unit: exUnit,
+        sets: blocks,
+        note
+      });
+    }
+
+    return {
+      ok: true,
+      plan: { routine, summary, unit, exercises: parsedExercises }
+    };
+  }
+
+  function updateCoachAdviceLivePreview() {
+    if (!coachAdviceTextarea || !coachAdvicePreview || !coachAdviceError) return;
+    const raw = coachAdviceTextarea.value.trim();
+    if (!raw) {
+      coachAdvicePreview.classList.add('hidden');
+      coachAdvicePreview.innerHTML = '';
+      coachAdviceError.classList.add('hidden');
+      coachAdviceError.textContent = '';
+      return;
+    }
+
+    const res = validateAndParseCoachJson(raw);
+    if (res.ok) {
+      coachAdviceError.classList.add('hidden');
+      coachAdviceError.textContent = '';
+      const p = res.plan;
+      const title = p.routine
+        ? `✓ Ready · ${p.routine} (${p.exercises.length} ${p.exercises.length === 1 ? 'exercise' : 'exercises'})`
+        : `✓ Ready · ${p.exercises.length} ${p.exercises.length === 1 ? 'exercise' : 'exercises'}`;
+      const rowsHtml = p.exercises
+        .map((ex) => {
+          const line = formatCoachExerciseShortSummary(ex);
+          return `<div>• <strong>${escapeHtml(ex.name)}</strong>${line ? `: ${escapeHtml(line)}` : ''}${ex.note ? ` (${escapeHtml(ex.note)})` : ''}</div>`;
+        })
+        .join('');
+      coachAdvicePreview.innerHTML = `
+        <div class="coach-preview-title">${escapeHtml(title)}</div>
+        ${p.summary ? `<div>Note: ${escapeHtml(p.summary)}</div>` : ''}
+        <div class="coach-preview-list">${rowsHtml}</div>
+      `;
+      coachAdvicePreview.classList.remove('hidden');
+    } else {
+      coachAdvicePreview.classList.add('hidden');
+      coachAdvicePreview.innerHTML = '';
+      coachAdviceError.textContent = res.error;
+      coachAdviceError.classList.remove('hidden');
+    }
+  }
+
+  function openCoachAdviceModal() {
+    if (!coachAdviceModal) return;
+    if (coachAdviceTextarea) coachAdviceTextarea.value = '';
+    if (coachAdvicePreview) {
+      coachAdvicePreview.classList.add('hidden');
+      coachAdvicePreview.innerHTML = '';
+    }
+    if (coachAdviceError) {
+      coachAdviceError.classList.add('hidden');
+      coachAdviceError.textContent = '';
+    }
+    if (coachClearAllBtn) {
+      const hasAny =
+        Object.keys(coachPlans.exercises).length > 0 || Object.keys(coachPlans.routines).length > 0;
+      coachClearAllBtn.classList.toggle('hidden', !hasAny);
+    }
+    coachAdviceModal.classList.remove('hidden');
+    setTimeout(() => coachAdviceTextarea && coachAdviceTextarea.focus(), 30);
+  }
+
+  function closeCoachAdviceModal() {
+    if (coachAdviceModal) coachAdviceModal.classList.add('hidden');
+  }
+
+  function handleCoachAdviceSubmit(e) {
+    e.preventDefault();
+    const res = validateAndParseCoachJson(coachAdviceTextarea ? coachAdviceTextarea.value : '');
+    if (!res.ok) {
+      if (coachAdvicePreview) coachAdvicePreview.classList.add('hidden');
+      if (coachAdviceError) {
+        coachAdviceError.textContent = res.error;
+        coachAdviceError.classList.remove('hidden');
+      }
+      showToast('Invalid coach advice format');
+      return;
+    }
+
+    const now = new Date().toISOString();
+    const { routine, summary, exercises: incomingExs } = res.plan;
+    if (routine && summary) {
+      coachPlans.routines[routine.toLowerCase()] = {
+        routine,
+        summary,
+        updatedAt: now
+      };
+    }
+
+    for (const ex of incomingExs) {
+      coachPlans.exercises[ex.name.toLowerCase()] = {
+        ...ex,
+        updatedAt: now
+      };
+    }
+
+    saveCoachPlans();
+    closeCoachAdviceModal();
+    refreshActiveView();
+    showToast(
+      routine
+        ? `Saved Gemini Coach plan for "${routine}" (${incomingExs.length} moves)`
+        : `Saved Gemini Coach targets (${incomingExs.length} moves)`
+    );
+  }
+
+  function handleCoachClearAll() {
+    if (!window.confirm('Clear all saved Gemini Coach weight targets?')) return;
+    coachPlans = { routines: {}, exercises: {} };
+    saveCoachPlans();
+    closeCoachAdviceModal();
+    refreshActiveView();
+    showToast('Cleared Gemini Coach targets');
+  }
+
+  function renderCoachAdviceBoxHtml(rawName) {
+    const coachEx = findCoachAdviceForExercise(rawName);
+    if (!coachEx) return '';
+
+    const u = coachEx.unit || settings.unit;
+    const blocks = Array.isArray(coachEx.sets) ? coachEx.sets : [];
+    const matchedBlk =
+      blocks.find((b) => b.type === selectedSetType) || blocks[0] || null;
+
+    let mainMetric = '';
+    let applyBtnHtml = '';
+    let labelSuffix = '';
+
+    if (matchedBlk) {
+      const mMeta = SET_TYPE_META[matchedBlk.type] || SET_TYPE_META.normal;
+      labelSuffix = matchedBlk.count > 1 ? ` · ${matchedBlk.count}× ${mMeta.short}` : ` · ${mMeta.short}`;
+      mainMetric = formatCoachBlockMetric(matchedBlk, u);
+      const applyW = matchedBlk.weight !== null ? formatWeight(matchedBlk.weight) : '';
+      const applyR = matchedBlk.repMin !== null ? String(matchedBlk.repMin) : matchedBlk.repMax !== null ? String(matchedBlk.repMax) : '';
+      if (applyW || applyR) {
+        applyBtnHtml = `<button type="button" class="coach-apply-btn" data-coach-apply-weight="${escapeHtml(applyW)}" data-coach-apply-reps="${escapeHtml(applyR)}" data-coach-apply-type="${escapeHtml(matchedBlk.type)}">Apply</button>`;
+      }
+    }
+
+    const blocksChipsHtml =
+      blocks.length > 1
+        ? `<div class="coach-box-blocks">${blocks
+            .map((b) => {
+              const bm = SET_TYPE_META[b.type] || SET_TYPE_META.normal;
+              return `<span class="coach-block-chip">${b.count}×${bm.short} ${escapeHtml(formatCoachBlockMetric(b, u))}</span>`;
+            })
+            .join('')}</div>`
+        : '';
+
+    const noteHtml = coachEx.note
+      ? `<div class="coach-box-note">Note: ${escapeHtml(coachEx.note)}</div>`
+      : '';
+
+    return `
+      <div class="coach-box">
+        <div class="coach-box-top">
+          <div class="coach-box-info">
+            <span class="coach-box-label">✨ Gemini Coach${escapeHtml(labelSuffix)}</span>
+            ${mainMetric ? `<span class="coach-box-metric">${escapeHtml(mainMetric)}</span>` : ''}
+          </div>
+          <div class="coach-box-actions">
+            ${applyBtnHtml}
+            <button type="button" class="coach-dismiss-btn" data-coach-clear-ex="${escapeHtml(coachEx.key)}" title="Dismiss coach target" aria-label="Dismiss coach target">✕</button>
+          </div>
+        </div>
+        ${blocksChipsHtml}
+        ${noteHtml}
+      </div>
+    `;
+  }
+
   function findAlternativeGroup(workoutName) {
     const clean = normalizeWorkoutName(String(workoutName || ''));
     if (!clean) return null;
@@ -1950,6 +2486,7 @@
     const matching = sets.filter((s) => s.workout.toLowerCase() === key);
     const tplCfg = findTemplateExerciseConfig(key);
     const tplTargetMeta = tplCfg ? renderExerciseTargetMetaHtml(tplCfg) : '';
+    const coachBoxHtml = renderCoachAdviceBoxHtml(rawName);
 
     let planProgressHtml = '';
     if (tplCfg) {
@@ -1979,8 +2516,9 @@
     }
 
     if (matching.length === 0) {
-      if (planProgressHtml || tplTargetMeta) {
+      if (coachBoxHtml || planProgressHtml || tplTargetMeta) {
         lastSessionHint.innerHTML = `
+          ${coachBoxHtml}
           ${planProgressHtml}
           ${tplTargetMeta ? `<div class="last-session-line"><span class="last-session-label">Template:</span>${tplTargetMeta}</div>` : ''}
         `;
@@ -2047,6 +2585,7 @@
 
     const labelText = isPrevDay ? `Last (${formatShortDate(targetDate)})` : 'Earlier today';
     lastSessionHint.innerHTML = `
+      ${coachBoxHtml}
       ${planProgressHtml}
       <div class="last-session-head"><span class="last-session-label">${labelText}</span></div>
       <div class="last-session-chips">${chipsHtml}${moreHtml}</div>
@@ -2822,6 +3361,20 @@
     activePlanCard.style.setProperty('--tpl-border', planColor.border);
     activePlanName.textContent = activePlan.name;
 
+    if (activePlanCoachBanner) {
+      const routineCoach = findCoachRoutineSummary(activePlan.name);
+      if (routineCoach && routineCoach.summary) {
+        activePlanCoachBanner.innerHTML = `
+          <span>✨ <strong>Gemini Coach:</strong> ${escapeHtml(routineCoach.summary)}</span>
+          <button type="button" class="coach-dismiss-btn" data-dismiss-coach-routine="${escapeHtml(routineCoach.key)}" aria-label="Dismiss coach note">✕</button>
+        `;
+        activePlanCoachBanner.classList.remove('hidden');
+      } else {
+        activePlanCoachBanner.classList.add('hidden');
+        activePlanCoachBanner.innerHTML = '';
+      }
+    }
+
     const currentTyped = workoutInput.value.trim().toLowerCase();
     let doneCount = 0;
 
@@ -2861,6 +3414,11 @@
         const swappedHtml = ex.swappedFrom
           ? `<div class="plan-swapped-tag">⇄ Swapped from ${escapeHtml(ex.swappedFrom)}</div>`
           : '';
+        const rowCoach = findCoachAdviceForExercise(exName);
+        const rowCoachShort = rowCoach ? formatCoachExerciseShortSummary(rowCoach) : '';
+        const rowCoachHtml = rowCoachShort
+          ? `<div class="plan-coach-hint">✨ Coach: ${escapeHtml(rowCoachShort)}</div>`
+          : '';
 
         return `
           <div class="plan-row ${isDone ? 'done' : ''} ${isCurrent ? 'current' : ''}" data-plan-index="${idx}">
@@ -2869,6 +3427,7 @@
               <div class="plan-row-info">
                 <div class="plan-row-workout">${escapeHtml(exName)}</div>
                 ${swappedHtml}
+                ${rowCoachHtml}
                 ${targetMetaHtml ? `<div class="plan-row-targets">${targetMetaHtml}</div>` : ''}
                 <div class="plan-row-meta">${refText}</div>
               </div>
@@ -3815,7 +4374,7 @@
     if (weighinPromptShownForDate === todayKey) return;
 
     // Don't interrupt if another modal is currently open
-    const anyModalOpen = [editModal, saveTemplateModal, importTemplateModal, swapExerciseModal, finishWorkoutModal, mergeExerciseModal, cloudModal, backupModal].some(
+    const anyModalOpen = [editModal, saveTemplateModal, importTemplateModal, swapExerciseModal, coachAdviceModal, finishWorkoutModal, mergeExerciseModal, cloudModal, backupModal].some(
       (m) => m && !m.classList.contains('hidden')
     );
     if (anyModalOpen) return;
@@ -4210,6 +4769,9 @@
           totalPlannedSets > 0
             ? ` · ${totalPlannedSets} ${totalPlannedSets === 1 ? 'set' : 'sets'}`
             : '';
+        const hasCoachBadge = templateHasCoachAdvice(tpl)
+          ? '<span class="tpl-coach-pill">✨ Coach</span>'
+          : '';
         return `
           <article class="template-card" style="${colorStyle}" data-template-id="${escapeHtml(tpl.id)}">
             <div class="template-card-top">
@@ -4217,6 +4779,7 @@
                 <div class="template-name-row">
                   <button type="button" class="template-color-dot" data-cycle-color="${escapeHtml(tpl.id)}" title="Tap to change color" aria-label="Change template color"></button>
                   <h3 class="template-card-name">${escapeHtml(tpl.name)}</h3>
+                  ${hasCoachBadge}
                 </div>
                 <div class="template-card-meta">${tpl.exercises.length} ${tpl.exercises.length === 1 ? 'exercise' : 'exercises'}${metaSetPart}</div>
               </div>
@@ -4721,6 +5284,15 @@
         lines.push(
           `幫我看一下這次的進步與恢復狀況，以及下次練${dayName ? `「${dayName}」` : '這套課表'}的重量／次數建議。`
         );
+        lines.push('');
+        lines.push(
+          `最後請在回覆最下方附上一小段 IronLog 專用的純 JSON 程式碼區塊（動作名稱請與上面一致），方便我直接複製貼回 App：`
+        );
+        lines.push('```json');
+        lines.push(
+          `{"routine":"${dayName || 'Workout'}","summary":"本次重點提醒","exercises":[{"name":"動作原名","sets":[{"type":"top","count":2,"weight":60,"repMin":6,"repMax":8},{"type":"backoff","count":1,"weight":45,"repMin":8,"repMax":12}],"note":"動作提醒"}]}`
+        );
+        lines.push('```');
       }
     } else {
       if (isRest) {
@@ -4729,6 +5301,15 @@
         lines.push(
           `Please review my progress & recovery today, and suggest weight/rep adjustments for my next ${dayName ? `"${dayName}" ` : ''}session.`
         );
+        lines.push('');
+        lines.push(
+          'At the very end of your reply, please include a pure JSON code block for IronLog (keeping the exact exercise names above) so I can paste it straight back into the app:'
+        );
+        lines.push('```json');
+        lines.push(
+          `{"routine":"${dayName || 'Workout'}","summary":"Key focus for next session","exercises":[{"name":"Exact Exercise Name","sets":[{"type":"top","count":2,"weight":60,"repMin":6,"repMax":8},{"type":"backoff","count":1,"weight":45,"repMin":8,"repMax":12}],"note":"Coaching cue"}]}`
+        );
+        lines.push('```');
       }
     }
 
@@ -6291,7 +6872,8 @@
       dayNames,
       checkins,
       weeklyCheckins,
-      customAlts
+      customAlts,
+      coachPlans
     };
   }
 
@@ -6458,6 +7040,18 @@
           }
         }
         saveCustomAlts();
+      }
+
+      // Import Gemini Coach plans
+      if (parsed.coachPlans && typeof parsed.coachPlans === 'object') {
+        const incomingCoach = normalizeCoachPlansObj(parsed.coachPlans);
+        for (const [k, v] of Object.entries(incomingCoach.routines)) {
+          if (!coachPlans.routines[k]) coachPlans.routines[k] = v;
+        }
+        for (const [k, v] of Object.entries(incomingCoach.exercises)) {
+          if (!coachPlans.exercises[k]) coachPlans.exercises[k] = v;
+        }
+        saveCoachPlans();
       }
 
       return added;
@@ -6730,6 +7324,8 @@
           }
         }
 
+        coachPlans = normalizeCoachPlansObj(parsed.coachPlans);
+
         if (parsed.settings && typeof parsed.settings === 'object' && !Array.isArray(parsed.settings)) {
           if (parsed.settings.unit === 'lb' || parsed.settings.unit === 'kg') {
             settings.unit = parsed.settings.unit;
@@ -6834,6 +7430,19 @@
             }
           }
         }
+        if (parsed.coachPlans && typeof parsed.coachPlans === 'object') {
+          const incomingCoach = normalizeCoachPlansObj(parsed.coachPlans);
+          for (const [k, v] of Object.entries(incomingCoach.routines)) {
+            const curTs = Date.parse((coachPlans.routines[k] && coachPlans.routines[k].updatedAt) || '') || 0;
+            const incTs = Date.parse(v.updatedAt || '') || 0;
+            if (!coachPlans.routines[k] || incTs > curTs) coachPlans.routines[k] = v;
+          }
+          for (const [k, v] of Object.entries(incomingCoach.exercises)) {
+            const curTs = Date.parse((coachPlans.exercises[k] && coachPlans.exercises[k].updatedAt) || '') || 0;
+            const incTs = Date.parse(v.updatedAt || '') || 0;
+            if (!coachPlans.exercises[k] || incTs > curTs) coachPlans.exercises[k] = v;
+          }
+        }
       }
 
       // Sync activePlan exercises/color if its template was edited on PC/other device
@@ -6859,6 +7468,7 @@
       saveCheckins();
       saveWeeklyCheckins();
       saveCustomAlts();
+      saveCoachPlans();
     } finally {
       suppressAutoSync = false;
     }
@@ -7199,6 +7809,7 @@
     checkins = {};
     weeklyCheckins = {};
     customAlts = {};
+    coachPlans = { routines: {}, exercises: {} };
     activePlan = null;
     saveSets();
     saveTemplates();
@@ -7206,6 +7817,7 @@
     saveCheckins();
     saveWeeklyCheckins();
     saveCustomAlts();
+    saveCoachPlans();
     saveActivePlan();
     backupModal.classList.add('hidden');
     refreshActiveView();
@@ -7326,6 +7938,32 @@
 
     if (lastSessionHint) {
       lastSessionHint.addEventListener('click', (e) => {
+        const coachClearBtn = e.target.closest('[data-coach-clear-ex]');
+        if (coachClearBtn) {
+          const exKey = coachClearBtn.dataset.coachClearEx;
+          if (exKey && coachPlans.exercises[exKey]) {
+            delete coachPlans.exercises[exKey];
+            saveCoachPlans();
+            renderActivePlan();
+            renderLastSessionHint();
+            showToast('Coach target dismissed');
+          }
+          return;
+        }
+        const coachApplyBtn = e.target.closest('.coach-apply-btn');
+        if (coachApplyBtn) {
+          const w = coachApplyBtn.dataset.coachApplyWeight;
+          const r = coachApplyBtn.dataset.coachApplyReps;
+          const t = coachApplyBtn.dataset.coachApplyType;
+          if (t && ['normal', 'top', 'backoff'].includes(t) && t !== selectedSetType) {
+            setFormType(t);
+          }
+          if (w) weightInput.value = w;
+          if (r) repsInput.value = r;
+          renderBackoffCalculator();
+          showToast(`Coach target applied${w ? ` · ${w} ${settings.unit}` : ''}${r ? ` × ${r}` : ''}`);
+          return;
+        }
         const applyBtn = e.target.closest('.overload-apply-btn');
         if (!applyBtn) return;
         weightInput.value = applyBtn.dataset.applyWeight;
@@ -7333,6 +7971,47 @@
         renderBackoffCalculator();
         showToast(`Target applied · ${applyBtn.dataset.applyWeight} × ${applyBtn.dataset.applyReps}`);
       });
+    }
+
+    if (activePlanCoachBanner) {
+      activePlanCoachBanner.addEventListener('click', (e) => {
+        const dismissBtn = e.target.closest('[data-dismiss-coach-routine]');
+        if (!dismissBtn) return;
+        const rKey = dismissBtn.dataset.dismissCoachRoutine;
+        if (rKey && coachPlans.routines[rKey]) {
+          delete coachPlans.routines[rKey];
+          saveCoachPlans();
+          renderActivePlan();
+          showToast('Routine coach note dismissed');
+        }
+      });
+    }
+
+    if (openCoachImportBtn) {
+      openCoachImportBtn.addEventListener('click', openCoachAdviceModal);
+    }
+    if (coachCloseBtn) {
+      coachCloseBtn.addEventListener('click', closeCoachAdviceModal);
+    }
+    if (coachAdviceModal) {
+      coachAdviceModal.addEventListener('click', (e) => {
+        if (e.target === coachAdviceModal) closeCoachAdviceModal();
+      });
+    }
+    if (coachAdviceTextarea) {
+      coachAdviceTextarea.addEventListener('input', updateCoachAdviceLivePreview);
+    }
+    if (coachAdviceForm) {
+      coachAdviceForm.addEventListener('submit', handleCoachAdviceSubmit);
+    }
+    if (copyCoachFormatPromptBtn) {
+      copyCoachFormatPromptBtn.addEventListener('click', async () => {
+        const ok = await copyTextToClipboard(buildCoachFormatPrompt());
+        showToast(ok ? 'Format prompt copied!' : 'Copy failed');
+      });
+    }
+    if (coachClearAllBtn) {
+      coachClearAllBtn.addEventListener('click', handleCoachClearAll);
     }
 
     if (swapWorkoutBtn) {

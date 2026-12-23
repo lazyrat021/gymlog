@@ -15,7 +15,7 @@
   <link rel="manifest" href="manifest.json" />
   <link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180.png" />
   <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png" />
-  <link rel="stylesheet" href="styles.css?v=2.29" />
+  <link rel="stylesheet" href="styles.css?v=2.30" />
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -24,7 +24,7 @@
       <div class="header-left">
         <div class="title-row">
           <h1 class="app-title" id="header-title">Today</h1>
-          <span class="version-badge" id="app-version-badge">v2.29</span>
+          <span class="version-badge" id="app-version-badge">v2.30</span>
         </div>
         <p class="app-subtitle" id="header-subtitle"></p>
       </div>
@@ -83,6 +83,7 @@
               <button type="button" id="exit-plan-btn" class="text-btn">Exit</button>
             </div>
           </div>
+          <div id="active-plan-coach-banner" class="plan-coach-banner hidden"></div>
           <div id="active-plan-compact" class="plan-compact-bar hidden" role="button" tabindex="0" aria-label="Expand routine checklist"></div>
           <div id="active-plan-list" class="plan-list"></div>
           <div id="plan-next-bar" class="plan-next-bar hidden">
@@ -497,6 +498,7 @@
           <div class="gemini-actions">
             <button type="button" id="copy-gemini-btn" class="primary-btn">Copy for Gemini</button>
             <button type="button" id="copy-open-gemini-btn" class="secondary-btn full-width">Copy &amp; Open Gemini ↗</button>
+            <button type="button" id="open-coach-import-btn" class="coach-action-btn full-width">✨ Paste Gemini Coach Advice</button>
           </div>
         </div>
       </section>
@@ -876,6 +878,38 @@
     </div>
   </div>
 
+  <!-- Gemini Coach Weight Tuning Import Modal -->
+  <div id="coach-advice-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="coach-modal-title">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <div>
+          <h2 id="coach-modal-title" class="modal-title">✨ Gemini Coach Tuning</h2>
+          <p class="app-subtitle">Paste Gemini's reply — auto-extracts next weights &amp; notes</p>
+        </div>
+        <button type="button" class="icon-btn" id="coach-close-btn" aria-label="Close">✕</button>
+      </div>
+      <form id="coach-advice-form" autocomplete="off">
+        <div class="tpl-import-tools">
+          <button type="button" id="copy-coach-format-prompt-btn" class="mini-action-btn">Copy Format Prompt</button>
+          <button type="button" id="coach-clear-all-btn" class="mini-action-btn hidden" style="color: var(--danger)">Clear Saved</button>
+        </div>
+        <div class="field-group">
+          <label for="coach-advice-textarea" class="field-label">Paste Gemini Reply or JSON</label>
+          <textarea
+            id="coach-advice-textarea"
+            class="text-input tpl-import-textarea"
+            rows="8"
+            spellcheck="false"
+            placeholder='Paste the entire Gemini message (containing ```json ... ```) or raw JSON:&#10;{&#10;  "routine": "Pull 1",&#10;  "summary": "Bring Versa Gripps",&#10;  "exercises": [&#10;    {&#10;      "name": "Neutral Grip Row",&#10;      "sets": [&#10;        { "type": "top", "count": 2, "weight": 27.5, "repMin": 8, "repMax": 8 },&#10;        { "type": "backoff", "count": 1, "weight": 22.5, "repMin": 10, "repMax": 12 }&#10;      ],&#10;      "note": "Control eccentric"&#10;    }&#10;  ]&#10;}'
+          ></textarea>
+        </div>
+        <div id="coach-advice-preview" class="coach-preview-box hidden" role="status"></div>
+        <div id="coach-advice-error" class="tpl-import-error hidden" role="alert"></div>
+        <button type="submit" class="primary-btn" id="coach-advice-submit-btn">Save Coach Targets</button>
+      </form>
+    </div>
+  </div>
+
   <!-- Finish Workout Modal (End Date & End Time) -->
   <div id="finish-workout-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="finish-modal-title">
     <div class="modal-sheet">
@@ -1034,7 +1068,7 @@
         <div class="setting-row">
           <div>
             <div class="setting-label">App Updates</div>
-            <div class="setting-desc">Current version: <span id="settings-version-inline">v2.29</span></div>
+            <div class="setting-desc">Current version: <span id="settings-version-inline">v2.30</span></div>
           </div>
           <button type="button" id="check-update-btn" class="secondary-btn">Check Now</button>
         </div>
@@ -1087,7 +1121,7 @@
           <button type="button" id="clear-all-btn" class="danger-btn small">Clear</button>
         </div>
       </div>
-      <p class="storage-note">IronLog <span id="settings-version-text">v2.29</span> · Stored privately on your iPhone, 100% offline.</p>
+      <p class="storage-note">IronLog <span id="settings-version-text">v2.30</span> · Stored privately on your iPhone, 100% offline.</p>
     </div>
   </div>
 
@@ -1103,6 +1137,6 @@
   <!-- Toast Notification -->
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="app.js?v=2.29"></script>
+  <script src="app.js?v=2.30"></script>
 </body>
 </html>
