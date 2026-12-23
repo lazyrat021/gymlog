@@ -15,7 +15,7 @@
   <link rel="manifest" href="manifest.json" />
   <link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180.png" />
   <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png" />
-  <link rel="stylesheet" href="styles.css?v=2.28" />
+  <link rel="stylesheet" href="styles.css?v=2.29" />
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -24,7 +24,7 @@
       <div class="header-left">
         <div class="title-row">
           <h1 class="app-title" id="header-title">Today</h1>
-          <span class="version-badge" id="app-version-badge">v2.28</span>
+          <span class="version-badge" id="app-version-badge">v2.29</span>
         </div>
         <p class="app-subtitle" id="header-subtitle"></p>
       </div>
@@ -876,6 +876,34 @@
     </div>
   </div>
 
+  <!-- Finish Workout Modal (End Date & End Time) -->
+  <div id="finish-workout-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="finish-modal-title">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <div>
+          <h2 id="finish-modal-title" class="modal-title">Finish Workout</h2>
+          <p class="app-subtitle" id="finish-modal-subtitle">Confirm end date &amp; time before review</p>
+        </div>
+        <button type="button" class="icon-btn" id="finish-close-btn" aria-label="Close">✕</button>
+      </div>
+      <form id="finish-workout-form" autocomplete="off">
+        <div class="two-col">
+          <div class="field-group">
+            <label for="finish-end-date" class="field-label">End Date</label>
+            <input type="date" id="finish-end-date" class="text-input" required />
+          </div>
+          <div class="field-group">
+            <label for="finish-end-time" class="field-label">End Time</label>
+            <input type="time" id="finish-end-time" class="text-input time-input" required />
+          </div>
+        </div>
+        <div id="finish-duration-preview" class="template-preview-note"></div>
+        <button type="submit" class="finish-workout-btn">✓ Confirm &amp; Open Review</button>
+        <button type="button" id="finish-cancel-btn" class="text-btn finish-cancel-btn">Cancel</button>
+      </form>
+    </div>
+  </div>
+
   <!-- Rename / Merge Exercise Modal -->
   <div id="merge-exercise-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="merge-modal-title">
     <div class="modal-sheet">
@@ -1006,7 +1034,7 @@
         <div class="setting-row">
           <div>
             <div class="setting-label">App Updates</div>
-            <div class="setting-desc">Current version: <span id="settings-version-inline">v2.28</span></div>
+            <div class="setting-desc">Current version: <span id="settings-version-inline">v2.29</span></div>
           </div>
           <button type="button" id="check-update-btn" class="secondary-btn">Check Now</button>
         </div>
@@ -1059,7 +1087,7 @@
           <button type="button" id="clear-all-btn" class="danger-btn small">Clear</button>
         </div>
       </div>
-      <p class="storage-note">IronLog <span id="settings-version-text">v2.28</span> · Stored privately on your iPhone, 100% offline.</p>
+      <p class="storage-note">IronLog <span id="settings-version-text">v2.29</span> · Stored privately on your iPhone, 100% offline.</p>
     </div>
   </div>
 
@@ -1075,6 +1103,6 @@
   <!-- Toast Notification -->
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="app.js?v=2.28"></script>
+  <script src="app.js?v=2.29"></script>
 </body>
 </html>

@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = 'v2.28';
+  const APP_VERSION = 'v2.29';
   const STORAGE_KEY = 'ironlog_sets_v1';
   const SETTINGS_KEY = 'ironlog_settings_v1';
   const TEMPLATES_KEY = 'ironlog_templates_v1';
@@ -371,6 +371,14 @@
   const finishWorkoutBar = document.getElementById('finish-workout-bar');
   const finishWorkoutBtn = document.getElementById('finish-workout-btn');
   const finishWorkoutMeta = document.getElementById('finish-workout-meta');
+  const finishWorkoutModal = document.getElementById('finish-workout-modal');
+  const finishCloseBtn = document.getElementById('finish-close-btn');
+  const finishCancelBtn = document.getElementById('finish-cancel-btn');
+  const finishModalSubtitle = document.getElementById('finish-modal-subtitle');
+  const finishWorkoutForm = document.getElementById('finish-workout-form');
+  const finishEndDateInput = document.getElementById('finish-end-date');
+  const finishEndTimeInput = document.getElementById('finish-end-time');
+  const finishDurationPreview = document.getElementById('finish-duration-preview');
   const saveTodayTemplateBtn = document.getElementById('save-today-template-btn');
 
   const activePlanCard = document.getElementById('active-plan-card');
@@ -1043,13 +1051,47 @@
     return prIds;
   }
 
-  function getWorkoutDurationMinutes(daySets) {
-    if (!Array.isArray(daySets) || daySets.length < 2) return null;
+  function formatLocalTimeHHMM(date = new Date()) {
+    const hh = String(date.getHours()).padStart(2, '0');
+    const mm = String(date.getMinutes()).padStart(2, '0');
+    return `${hh}:${mm}`;
+  }
+
+  function combineDateAndTimeIso(dateKey, timeHHMM) {
+    if (!dateKey || !/^\d{4}-\d{2}-\d{2}$/.test(dateKey)) return new Date().toISOString();
+    const [y, m, d] = dateKey.split('-').map(Number);
+    const parts = /^\d{2}:\d{2}$/.test(String(timeHHMM || ''))
+      ? timeHHMM.split(':').map(Number)
+      : [new Date().getHours(), new Date().getMinutes()];
+    return new Date(y, m - 1, d, parts[0], parts[1], 0).toISOString();
+  }
+
+  function shiftIsoToDateKey(isoString, targetDateKey) {
+    const dt = new Date(isoString);
+    if (!Number.isFinite(dt.getTime()) || !/^\d{4}-\d{2}-\d{2}$/.test(targetDateKey)) {
+      return isoString;
+    }
+    const [y, m, d] = targetDateKey.split('-').map(Number);
+    return new Date(y, m - 1, d, dt.getHours(), dt.getMinutes(), dt.getSeconds()).toISOString();
+  }
+
+  function getWorkoutDurationMinutes(daySets, dateKey = null) {
+    if (!Array.isArray(daySets) || daySets.length === 0) return null;
     const times = daySets
       .map((s) => new Date(s.createdAt).getTime())
       .filter((t) => Number.isFinite(t));
-    if (times.length < 2) return null;
+    if (times.length === 0) return null;
     const minTs = Math.min(...times);
+
+    const ci = dateKey && checkins[dateKey] ? checkins[dateKey] : null;
+    if (ci && ci.workoutEndedAt) {
+      const endTs = new Date(ci.workoutEndedAt).getTime();
+      if (Number.isFinite(endTs) && endTs >= minTs) {
+        return Math.max(0, Math.round((endTs - minTs) / 60000));
+      }
+    }
+
+    if (times.length < 2) return null;
     const maxTs = Math.max(...times);
     return Math.max(0, Math.round((maxTs - minTs) / 60000));
   }
@@ -2606,7 +2648,114 @@
     showToast('Exited routine');
   }
 
-  function finishTodayWorkout() {
+  function updateFinishDurationPreview() {
+    if (!finishDurationPreview || !finishEndDateInput || !finishEndTimeInput) return;
+    const todayKey = getTodayKey();
+    const todaySets = sets.filter((s) => s.date === todayKey);
+    const endDate = finishEndDateInput.value || todayKey;
+    const endTime = finishEndTimeInput.value || formatLocalTimeHHMM();
+
+    const times = todaySets
+      .map((s) => new Date(s.createdAt).getTime())
+      .filter((t) => Number.isFinite(t));
+
+    const parts = [];
+    if (times.length > 0) {
+      const firstDate = new Date(Math.min(...times));
+      const startTimeStr = formatLocalTimeHHMM(firstDate);
+      const effectiveStartTs =
+        endDate < todayKey
+          ? new Date(shiftIsoToDateKey(firstDate.toISOString(), endDate)).getTime()
+          : firstDate.getTime();
+      const endTs = new Date(combineDateAndTimeIso(endDate, endTime)).getTime();
+
+      if (Number.isFinite(endTs) && endTs >= effectiveStartTs) {
+        const mins = Math.max(0, Math.round((endTs - effectiveStartTs) / 60000));
+        parts.push(`Duration: ${formatDurationLabel(mins)} (${startTimeStr} → ${endTime})`);
+      } else {
+        parts.push(`End: ${endDate} ${endTime}`);
+      }
+    } else {
+      parts.push(`End: ${endDate} ${endTime}`);
+    }
+
+    if (endDate < todayKey) {
+      parts.push(`Today's ${todaySets.length} ${todaySets.length === 1 ? 'set' : 'sets'} will be saved under ${endDate}.`);
+    } else if (endDate > todayKey) {
+      parts.push(`Saved as ended on ${endDate} at ${endTime}.`);
+    }
+
+    finishDurationPreview.textContent = parts.join(' · ');
+  }
+
+  function openFinishWorkoutModal() {
+    if (!finishWorkoutModal) {
+      finishTodayWorkout();
+      return;
+    }
+    const todayKey = getTodayKey();
+    const todaySets = sets.filter((s) => s.date === todayKey);
+    const todayName = dayNames[todayKey] || (activePlan ? activePlan.name : '');
+    const ci = checkins[todayKey];
+
+    const times = todaySets
+      .map((s) => new Date(s.createdAt).getTime())
+      .filter((t) => Number.isFinite(t));
+    const startLabel =
+      times.length > 0 ? ` · Started ${formatLocalTimeHHMM(new Date(Math.min(...times)))}` : '';
+
+    if (finishModalSubtitle) {
+      const titlePrefix = todayName ? `${todayName} · ` : '';
+      finishModalSubtitle.textContent = `${titlePrefix}${todaySets.length} ${todaySets.length === 1 ? 'set' : 'sets'}${startLabel}`;
+    }
+
+    if (finishEndDateInput) {
+      finishEndDateInput.value = (ci && ci.workoutEndDate) || todayKey;
+    }
+    if (finishEndTimeInput) {
+      finishEndTimeInput.value = formatLocalTimeHHMM(new Date());
+    }
+    updateFinishDurationPreview();
+    finishWorkoutModal.classList.remove('hidden');
+  }
+
+  function closeFinishWorkoutModal() {
+    if (finishWorkoutModal) finishWorkoutModal.classList.add('hidden');
+  }
+
+  function finishTodayWorkout(endDate = getTodayKey(), endTime = formatLocalTimeHHMM()) {
+    const todayKey = getTodayKey();
+    const cleanEndDate = /^\d{4}-\d{2}-\d{2}$/.test(String(endDate || '')) ? endDate : todayKey;
+    const cleanEndTime = /^\d{2}:\d{2}$/.test(String(endTime || '')) ? endTime : formatLocalTimeHHMM();
+
+    let targetDateKey = todayKey;
+
+    // If user backdated the End Date, move today's logged sets & routine label to that date
+    if (cleanEndDate < todayKey) {
+      let moved = 0;
+      for (const s of sets) {
+        if (s.date === todayKey) {
+          s.date = cleanEndDate;
+          s.createdAt = shiftIsoToDateKey(s.createdAt, cleanEndDate);
+          moved++;
+        }
+      }
+      if (moved > 0) saveSets();
+
+      if (dayNames[todayKey]) {
+        if (!dayNames[cleanEndDate]) dayNames[cleanEndDate] = dayNames[todayKey];
+        delete dayNames[todayKey];
+        saveDayNames();
+      }
+      targetDateKey = cleanEndDate;
+    }
+
+    const ci = getOrCreateCheckin(targetDateKey);
+    ci.workoutEndDate = cleanEndDate;
+    ci.workoutEndTime = cleanEndTime;
+    ci.workoutEndedAt = combineDateAndTimeIso(cleanEndDate, cleanEndTime);
+    saveCheckins();
+
     if (activePlan) {
       activePlan = null;
       isActivePlanCollapsed = false;
@@ -2621,12 +2770,13 @@
     setFormRestTime('');
     syncRemarkChipHighlights(remarkInput, remarkQuickChips);
     updateLogExtrasSummary();
+    closeFinishWorkoutModal();
 
     reviewScope = 'day';
-    reviewDateKey = getTodayKey();
+    reviewDateKey = targetDateKey;
     switchTab('review');
     window.scrollTo({ top: 0, behavior: 'smooth' });
-    showToast('Workout finished! Ready for Gemini review');
+    showToast(`Workout finished (${cleanEndDate} ${cleanEndTime})!`);
   }
 
   function toggleManualExerciseDone(workoutName) {
@@ -3665,7 +3815,7 @@
     if (weighinPromptShownForDate === todayKey) return;
 
     // Don't interrupt if another modal is currently open
-    const anyModalOpen = [editModal, saveTemplateModal, importTemplateModal, swapExerciseModal, mergeExerciseModal, cloudModal, backupModal].some(
+    const anyModalOpen = [editModal, saveTemplateModal, importTemplateModal, swapExerciseModal, finishWorkoutModal, mergeExerciseModal, cloudModal, backupModal].some(
       (m) => m && !m.classList.contains('hidden')
     );
     if (anyModalOpen) return;
@@ -3960,7 +4110,7 @@
       return;
     }
 
-    const durMins = getWorkoutDurationMinutes(todaySets);
+    const durMins = getWorkoutDurationMinutes(todaySets, todayKey);
     if (todayStatsStrip) {
       const volInfo = calcDayVolume(todaySets);
       const durText = durMins !== null ? formatDurationLabel(durMins) : 'Just started';
@@ -4447,13 +4597,23 @@
       );
     }
 
-    if (!isRest && daySets.length >= 2) {
-      const durMins = getWorkoutDurationMinutes(daySets);
+    if (!isRest && daySets.length > 0) {
+      const durMins = getWorkoutDurationMinutes(daySets, dateKey);
+      const endLabel =
+        ci.workoutEndDate && ci.workoutEndTime
+          ? `${ci.workoutEndDate} ${ci.workoutEndTime}`
+          : ci.workoutEndDate || '';
       if (durMins !== null && durMins >= 1) {
+        const endPartZh = endLabel ? `，結束於 ${endLabel}` : '';
+        const endPartEn = endLabel ? `, ended ${endLabel}` : '';
         lines.push(
           isZh
-            ? `- 實際訓練時長：約 ${formatDurationLabel(durMins)}（共 ${daySets.length} 組）`
-            : `- Workout Duration: ~${formatDurationLabel(durMins)} (${daySets.length} sets)`
+            ? `- 實際訓練時長：約 ${formatDurationLabel(durMins)}（共 ${daySets.length} 組${endPartZh}）`
+            : `- Workout Duration: ~${formatDurationLabel(durMins)} (${daySets.length} sets${endPartEn})`
+        );
+      } else if (endLabel) {
+        lines.push(
+          isZh ? `- 訓練結束時間：${endLabel}` : `- Workout Ended: ${endLabel}`
         );
       }
     }
@@ -7674,11 +7834,37 @@
     }
     exitPlanBtn.addEventListener('click', exitActivePlan);
     if (finishWorkoutBtn) {
-      finishWorkoutBtn.addEventListener('click', finishTodayWorkout);
+      finishWorkoutBtn.addEventListener('click', openFinishWorkoutModal);
+    }
+    if (finishCloseBtn) {
+      finishCloseBtn.addEventListener('click', closeFinishWorkoutModal);
+    }
+    if (finishCancelBtn) {
+      finishCancelBtn.addEventListener('click', closeFinishWorkoutModal);
+    }
+    if (finishWorkoutModal) {
+      finishWorkoutModal.addEventListener('click', (e) => {
+        if (e.target === finishWorkoutModal) closeFinishWorkoutModal();
+      });
+    }
+    if (finishEndDateInput) {
+      finishEndDateInput.addEventListener('input', updateFinishDurationPreview);
+    }
+    if (finishEndTimeInput) {
+      finishEndTimeInput.addEventListener('input', updateFinishDurationPreview);
+    }
+    if (finishWorkoutForm) {
+      finishWorkoutForm.addEventListener('submit', (e) => {
+        e.preventDefault();
+        finishTodayWorkout(
+          finishEndDateInput ? finishEndDateInput.value : getTodayKey(),
+          finishEndTimeInput ? finishEndTimeInput.value : formatLocalTimeHHMM()
+        );
+      });
     }
     planNextBtn.addEventListener('click', () => {
       if (planNextBtn.dataset.planAction === 'finish-review') {
-        finishTodayWorkout();
+        openFinishWorkoutModal();
         return;
       }
       const nextIdx = parseInt(planNextBtn.dataset.nextIndex, 10);

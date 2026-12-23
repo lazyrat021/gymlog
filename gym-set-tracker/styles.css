@@ -3872,6 +3872,18 @@ body {
   color: var(--text);
 }
 
+#finish-workout-form {
+  display: flex;
+  flex-direction: column;
+  gap: 13px;
+}
+
+.finish-cancel-btn {
+  align-self: center;
+  padding: 6px 14px;
+  font-size: 13px;
+}
+
 .hidden {
   display: none !important;
 }
