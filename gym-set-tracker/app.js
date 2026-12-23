@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = 'v2.31';
+  const APP_VERSION = 'v2.32';
   const STORAGE_KEY = 'ironlog_sets_v1';
   const SETTINGS_KEY = 'ironlog_settings_v1';
   const TEMPLATES_KEY = 'ironlog_templates_v1';
@@ -3229,9 +3229,20 @@
     userClearedWorkout = false;
     saveActivePlan();
 
-    // Always sync today's workout label to the template being followed
+    // Protect today's workout label if sets were already logged/finished under another routine
+    // (e.g. finished Pull 1 today and queueing Push 1 for tomorrow)
     const todayKey = getTodayKey();
-    if (dayNames[todayKey] !== name) {
+    const hasTodaySets = sets.some((s) => s.date === todayKey);
+    const existingTodayLabel = (dayNames[todayKey] || '').trim();
+    const todayAlreadyFinished = Boolean(checkins[todayKey] && checkins[todayKey].workoutEndedAt);
+    const keepExistingTodayLabel = Boolean(
+      (hasTodaySets &&
+        existingTodayLabel &&
+        normalizeRoutineKey(existingTodayLabel) !== normalizeRoutineKey(name)) ||
+        (todayAlreadyFinished && existingTodayLabel)
+    );
+
+    if (!keepExistingTodayLabel && dayNames[todayKey] !== name) {
       dayNames[todayKey] = name;
       saveDayNames();
     }
@@ -3246,7 +3257,11 @@
     // Always start with the FIRST exercise in the workout routine (weight, reps, set type & target)
     selectPlanExercise(0, false);
     window.scrollTo({ top: 0, behavior: 'smooth' });
-    showToast(`Following "${name}" · Start: ${exercises[0].name}`);
+    showToast(
+      keepExistingTodayLabel
+        ? `Queued "${name}" · Kept today as "${existingTodayLabel}"`
+        : `Following "${name}" · Start: ${exercises[0].name}`
+    );
   }
 
   function startFollowingDate(dateKey) {
@@ -6841,6 +6856,10 @@
     // Sync active exercise highlight & auto-advance set type (e.g. 2 Top -> Backoff)
     let nextSetNotice = '';
     if (activePlan) {
+      if (!dayNames[newSet.date] && activePlan.name) {
+        dayNames[newSet.date] = activePlan.name;
+        saveDayNames();
+      }
       const matchIdx = activePlan.exercises.findIndex(
         (ex) => ex.name.toLowerCase() === workout.toLowerCase()
       );
