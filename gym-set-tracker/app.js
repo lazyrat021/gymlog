@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = 'v2.32';
+  const APP_VERSION = 'v2.33';
   const STORAGE_KEY = 'ironlog_sets_v1';
   const SETTINGS_KEY = 'ironlog_settings_v1';
   const TEMPLATES_KEY = 'ironlog_templates_v1';
@@ -266,6 +266,10 @@
   let swapModalContext = null;
   let cloudConfig = loadCloudConfig();
   let cloudSyncTimer = null;
+  let cloudRetryTimer = null;
+  let cloudRetryAttempt = 0;
+  let cloudSyncQueued = false;
+  const CLOUD_RETRY_DELAYS = [5000, 15000, 30000, 60000];
   let isCloudSyncing = false;
   let lastCloudCheckAt = 0;
   let suppressAutoSync = false;
@@ -7270,11 +7274,15 @@
     if (cloudHeaderBtn) {
       cloudHeaderBtn.classList.toggle('hidden', !configured);
     }
+    const isRetrying = Boolean(cloudRetryTimer);
     if (configured && cloudHeaderDot && cloudHeaderText) {
       cloudHeaderDot.classList.remove('syncing', 'pending', 'error');
       if (isCloudSyncing) {
         cloudHeaderDot.classList.add('syncing');
         cloudHeaderText.textContent = 'Syncing';
+      } else if (isRetrying) {
+        cloudHeaderDot.classList.add('pending');
+        cloudHeaderText.textContent = 'Retry';
       } else if (cloudConfig.lastError) {
         cloudHeaderDot.classList.add('error');
         cloudHeaderText.textContent = 'Sync Err';
@@ -7291,6 +7299,8 @@
         settingsCloudStatus.textContent = 'Off · Tap to connect private repo';
       } else if (isCloudSyncing) {
         settingsCloudStatus.textContent = `Syncing to ${cloudConfig.repo}...`;
+      } else if (isRetrying) {
+        settingsCloudStatus.textContent = `Network glitch · Auto-retrying (${cloudRetryAttempt}/${CLOUD_RETRY_DELAYS.length})...`;
       } else if (cloudConfig.lastError) {
         settingsCloudStatus.textContent = `Error · ${cloudConfig.lastError}`;
       } else if (cloudConfig.pending) {
@@ -7309,6 +7319,8 @@
         cloudStatusNote.textContent = 'Not connected yet. Create a Private GitHub repo (e.g. lazyrat021/gymlog-data) and paste a token with Contents: Read & Write permission.';
       } else if (isCloudSyncing) {
         cloudStatusNote.textContent = `Syncing backup to ${cloudConfig.repo}...`;
+      } else if (isRetrying) {
+        cloudStatusNote.textContent = `Temporary network issue (${cloudConfig.lastError || 'offline'}) · Auto-retrying (${cloudRetryAttempt}/${CLOUD_RETRY_DELAYS.length})...`;
       } else if (cloudConfig.lastError) {
         cloudStatusNote.textContent = `Last sync failed: ${cloudConfig.lastError}`;
       } else if (cloudConfig.lastSyncedAt) {
@@ -7340,10 +7352,26 @@
     cloudModal.classList.add('hidden');
   }
 
+  function clearCloudRetryTimer(resetAttempts = false) {
+    if (cloudRetryTimer) {
+      clearTimeout(cloudRetryTimer);
+      cloudRetryTimer = null;
+    }
+    if (resetAttempts) {
+      cloudRetryAttempt = 0;
+    }
+  }
+
   function scheduleCloudSync() {
     if (suppressAutoSync || !isCloudConfigured() || !cloudConfig.autoSync) return;
     cloudConfig.pending = true;
+    clearCloudRetryTimer(true);
     saveCloudConfig();
+
+    if (isCloudSyncing) {
+      cloudSyncQueued = true;
+      return;
+    }
 
     clearTimeout(cloudSyncTimer);
     cloudSyncTimer = setTimeout(() => {
@@ -7597,9 +7625,34 @@
     }
   }
 
+  async function fetchWithTimeout(url, options = {}, timeoutMs = 15000) {
+    if (typeof AbortController !== 'function') {
+      return fetch(url, options);
+    }
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      return await fetch(url, { ...options, signal: controller.signal });
+    } catch (err) {
+      if (err && err.name === 'AbortError') {
+        throw new Error('Network timeout');
+      }
+      throw err;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  function makeCloudError(message, { isAuthError = false, isConflict = false } = {}) {
+    const err = new Error(message);
+    if (isAuthError) err.isAuthError = true;
+    if (isConflict) err.isConflict = true;
+    return err;
+  }
+
   async function fetchCloudBackupFile(repo, token) {
     const url = `https://api.github.com/repos/${repo}/contents/${CLOUD_BACKUP_FILE}?t=${Date.now()}`;
-    const res = await fetch(url, {
+    const res = await fetchWithTimeout(url, {
       method: 'GET',
       cache: 'no-store',
       headers: {
@@ -7611,21 +7664,21 @@
 
     if (res.status === 404) {
       // Distinguish between missing repo vs missing file
-      const repoRes = await fetch(`https://api.github.com/repos/${repo}`, {
+      const repoRes = await fetchWithTimeout(`https://api.github.com/repos/${repo}`, {
         headers: {
           Authorization: `Bearer ${token}`,
           Accept: 'application/vnd.github+json'
         }
       });
       if (!repoRes.ok) {
-        throw new Error('Repo not found or token lacks access');
+        throw makeCloudError('Repo not found or token lacks access', { isAuthError: true });
       }
       return { exists: false, sha: null, data: null };
     }
 
-    if (res.status === 401) throw new Error('Invalid GitHub token');
-    if (res.status === 403) throw new Error('Token needs Contents: Read & Write permission');
-    if (!res.ok) throw new Error(`GitHub API error (${res.status})`);
+    if (res.status === 401) throw makeCloudError('Invalid GitHub token', { isAuthError: true });
+    if (res.status === 403) throw makeCloudError('Token needs Contents: Read & Write permission', { isAuthError: true });
+    if (!res.ok) throw makeCloudError(`GitHub API error (${res.status})`);
 
     const json = await res.json();
     let parsedData = null;
@@ -7648,7 +7701,7 @@
       body.sha = existingSha;
     }
 
-    const putRes = await fetch(putUrl, {
+    const putRes = await fetchWithTimeout(putUrl, {
       method: 'PUT',
       headers: {
         Authorization: `Bearer ${token}`,
@@ -7660,21 +7713,41 @@
     });
 
     if (putRes.status === 409) {
-      const err = new Error('Conflict');
-      err.isConflict = true;
-      throw err;
+      throw makeCloudError('Conflict', { isConflict: true });
     }
-    if (putRes.status === 401) throw new Error('Invalid GitHub token');
-    if (putRes.status === 403) throw new Error('Token needs Contents: Read & Write');
-    if (!putRes.ok) throw new Error(`Upload failed (${putRes.status})`);
+    if (putRes.status === 401) throw makeCloudError('Invalid GitHub token', { isAuthError: true });
+    if (putRes.status === 403) throw makeCloudError('Token needs Contents: Read & Write', { isAuthError: true });
+    if (!putRes.ok) throw makeCloudError(`Upload failed (${putRes.status})`);
 
     const putJson = await putRes.json();
     return (putJson && putJson.content && putJson.content.sha) || null;
   }
 
+  function finishCloudSyncSuccess() {
+    clearCloudRetryTimer(true);
+    isCloudSyncing = false;
+    saveCloudConfig();
+    if (cloudSyncQueued) {
+      cloudSyncQueued = false;
+      clearTimeout(cloudSyncTimer);
+      cloudSyncTimer = setTimeout(() => {
+        syncWithGitHub({ manual: false });
+      }, 1000);
+    }
+  }
+
   async function syncWithGitHub({ manual = false, forcePull = false, retry = true } = {}) {
     if (!isCloudConfigured()) return false;
-    if (isCloudSyncing) return false;
+    if (isCloudSyncing) {
+      cloudSyncQueued = true;
+      return false;
+    }
+
+    if (manual) {
+      clearCloudRetryTimer(true);
+    } else {
+      clearCloudRetryTimer(false);
+    }
 
     if (!navigator.onLine) {
       if (manual) showToast('Offline — will auto-sync when online');
@@ -7696,8 +7769,7 @@
         cloudConfig.lastSyncedAt = new Date().toISOString();
         cloudConfig.pending = false;
         cloudConfig.lastError = '';
-        isCloudSyncing = false;
-        saveCloudConfig();
+        finishCloudSyncSuccess();
         refreshActiveView();
         showToast(`Synced from GitHub (${templates.length} templates, ${sets.length} sets)`);
         return true;
@@ -7713,8 +7785,7 @@
         cloudConfig.lastSyncedAt = new Date().toISOString();
         cloudConfig.pending = false;
         cloudConfig.lastError = '';
-        isCloudSyncing = false;
-        saveCloudConfig();
+        finishCloudSyncSuccess();
         closeCloudModal();
         refreshActiveView();
         showToast(`Pulled latest from GitHub (${templates.length} templates, ${sets.length} sets)`);
@@ -7737,8 +7808,7 @@
           cloudConfig.lastSyncedAt = new Date().toISOString();
           cloudConfig.pending = false;
           cloudConfig.lastError = '';
-          isCloudSyncing = false;
-          saveCloudConfig();
+          finishCloudSyncSuccess();
           refreshActiveView();
           showToast('Synced latest changes from cloud');
           return true;
@@ -7755,8 +7825,7 @@
         cloudConfig.lastSyncedAt = new Date().toISOString();
         cloudConfig.pending = false;
         cloudConfig.lastError = '';
-        isCloudSyncing = false;
-        saveCloudConfig();
+        finishCloudSyncSuccess();
         refreshActiveView();
         if (manual) showToast('Merged & synced with GitHub!');
         return true;
@@ -7767,8 +7836,7 @@
         if (!hasAnyLocalData() && !remote.exists) {
           cloudConfig.lastSyncedAt = new Date().toISOString();
           cloudConfig.pending = false;
-          isCloudSyncing = false;
-          saveCloudConfig();
+          finishCloudSyncSuccess();
           if (manual) showToast('Connected! Log a set or template to sync');
           return true;
         }
@@ -7781,8 +7849,7 @@
         cloudConfig.lastSyncedAt = new Date().toISOString();
         cloudConfig.pending = false;
         cloudConfig.lastError = '';
-        isCloudSyncing = false;
-        saveCloudConfig();
+        finishCloudSyncSuccess();
         if (manual) showToast('Synced with GitHub!');
         return true;
       }
@@ -7790,8 +7857,7 @@
       // Already up to date on both sides
       cloudConfig.lastSyncedAt = new Date().toISOString();
       cloudConfig.lastError = '';
-      isCloudSyncing = false;
-      saveCloudConfig();
+      finishCloudSyncSuccess();
       if (manual) showToast('Already up to date');
       return true;
     } catch (err) {
@@ -7801,8 +7867,32 @@
       }
       isCloudSyncing = false;
       cloudConfig.lastError = err && err.message ? err.message : 'Sync failed';
+
+      // Auto-retry transient network glitches with exponential backoff (5s -> 15s -> 30s -> 60s)
+      const canAutoRetry =
+        !forcePull &&
+        !(err && err.isAuthError) &&
+        cloudConfig.autoSync &&
+        navigator.onLine &&
+        cloudRetryAttempt < CLOUD_RETRY_DELAYS.length;
+
+      if (canAutoRetry) {
+        const delayMs = CLOUD_RETRY_DELAYS[cloudRetryAttempt];
+        cloudRetryAttempt++;
+        cloudRetryTimer = setTimeout(() => {
+          cloudRetryTimer = null;
+          syncWithGitHub({ manual: false });
+        }, delayMs);
+      }
+
       saveCloudConfig();
-      if (manual) showToast(`Cloud error: ${cloudConfig.lastError}`);
+      if (manual) {
+        showToast(
+          canAutoRetry
+            ? `Sync glitch — retrying in ${Math.round(CLOUD_RETRY_DELAYS[cloudRetryAttempt - 1] / 1000)}s...`
+            : `Cloud error: ${cloudConfig.lastError}`
+        );
+      }
       return false;
     }
   }
@@ -7916,6 +8006,8 @@
       return;
     }
     clearTimeout(cloudSyncTimer);
+    clearCloudRetryTimer(true);
+    cloudSyncQueued = false;
     cloudConfig = { repo: '', token: '', autoSync: true, lastSyncedAt: null, lastSyncedSha: null, pending: false, lastError: '' };
     saveCloudConfig();
     closeCloudModal();
@@ -9191,6 +9283,7 @@
     }
     window.addEventListener('online', () => {
       if (isCloudConfigured() && (cloudConfig.autoSync || cloudConfig.pending)) {
+        clearCloudRetryTimer(true);
         syncWithGitHub({ manual: false });
       }
     });
