@@ -15,7 +15,7 @@
   <link rel="manifest" href="manifest.json" />
   <link rel="apple-touch-icon" sizes="180x180" href="icons/icon-180.png" />
   <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192.png" />
-  <link rel="stylesheet" href="styles.css?v=2.33" />
+  <link rel="stylesheet" href="styles.css?v=2.34" />
 </head>
 <body>
   <div id="app" class="app-shell">
@@ -24,7 +24,7 @@
       <div class="header-left">
         <div class="title-row">
           <h1 class="app-title" id="header-title">Today</h1>
-          <span class="version-badge" id="app-version-badge">v2.33</span>
+          <span class="version-badge" id="app-version-badge">v2.34</span>
         </div>
         <p class="app-subtitle" id="header-subtitle"></p>
       </div>
@@ -135,16 +135,18 @@
 
           <div class="two-col">
             <div class="field-group">
-              <label for="weight-input" class="field-label">Weight (<span class="dynamic-unit">kg</span>)</label>
+              <div class="field-label-row">
+                <label for="weight-input" class="field-label">Weight (<span class="dynamic-unit">kg</span>)</label>
+                <button type="button" id="weight-sign-btn" class="weight-sign-btn" aria-label="Toggle negative weight" title="Toggle minus sign for assisted exercises">±</button>
+              </div>
               <div class="stepper-box">
                 <button type="button" class="step-btn" data-step="weight" data-delta="-2.5" aria-label="Decrease weight">−</button>
                 <input
-                  type="number"
+                  type="text"
                   id="weight-input"
                   class="num-input"
                   inputmode="decimal"
-                  step="any"
-                  min="0"
+                  autocomplete="off"
                   placeholder="0"
                   required
                 />
@@ -171,6 +173,24 @@
             </div>
           </div>
 
+          <!-- Partial Reps (Optional, auto-resets after logging set) -->
+          <div id="partial-reps-bar" class="partial-reps-bar">
+            <label for="partial-reps-input" class="field-label">Partial Reps <span class="optional-tag">optional</span></label>
+            <div class="stepper-box partial-stepper">
+              <button type="button" class="step-btn" data-step="partial" data-delta="-1" aria-label="Decrease partial reps">−</button>
+              <input
+                type="number"
+                id="partial-reps-input"
+                class="num-input partial-num-input"
+                inputmode="numeric"
+                step="1"
+                min="0"
+                placeholder="0"
+              />
+              <button type="button" class="step-btn" data-step="partial" data-delta="1" aria-label="Increase partial reps">+</button>
+            </div>
+          </div>
+
           <!-- Backoff Set Quick Percentage Drop Calculator -->
           <div id="backoff-calc-box" class="backoff-calc-box hidden">
             <div class="backoff-calc-header">
@@ -193,9 +213,9 @@
               <div class="field-group">
                 <span class="field-label">Rest Time <span class="optional-tag">optional</span></span>
                 <div class="option-pills rest-pills" id="rest-time-pills">
-                  <button type="button" class="opt-pill" data-rest="1m">1 min</button>
                   <button type="button" class="opt-pill" data-rest="1m 30s">1 min 30s</button>
                   <button type="button" class="opt-pill" data-rest="2m">2 min</button>
+                  <button type="button" class="opt-pill" data-rest="3m">3 min</button>
                 </div>
               </div>
 
@@ -725,20 +745,31 @@
         </div>
         <div class="two-col">
           <div class="field-group">
-            <label for="edit-weight" class="field-label">Weight (<span id="edit-unit-label">kg</span>)</label>
-            <input type="number" id="edit-weight" class="text-input" inputmode="decimal" step="any" min="0" required />
+            <div class="field-label-row">
+              <label for="edit-weight" class="field-label">Weight (<span id="edit-unit-label">kg</span>)</label>
+              <button type="button" id="edit-weight-sign-btn" class="weight-sign-btn" aria-label="Toggle negative weight" title="Toggle minus sign">±</button>
+            </div>
+            <input type="text" id="edit-weight" class="text-input" inputmode="decimal" autocomplete="off" required />
           </div>
           <div class="field-group">
             <label for="edit-reps" class="field-label">Reps</label>
             <input type="number" id="edit-reps" class="text-input" inputmode="numeric" step="1" min="1" required />
           </div>
         </div>
+        <div class="partial-reps-bar edit-partial-bar">
+          <label for="edit-partial-reps" class="field-label">Partial Reps <span class="optional-tag">optional</span></label>
+          <div class="stepper-box partial-stepper">
+            <button type="button" class="step-btn" data-step="edit-partial" data-delta="-1" aria-label="Decrease partial reps">−</button>
+            <input type="number" id="edit-partial-reps" class="num-input partial-num-input" inputmode="numeric" step="1" min="0" placeholder="0" />
+            <button type="button" class="step-btn" data-step="edit-partial" data-delta="1" aria-label="Increase partial reps">+</button>
+          </div>
+        </div>
         <div class="field-group">
           <span class="field-label">Rest Time <span class="optional-tag">optional</span></span>
           <div class="option-pills rest-pills" id="edit-rest-time-pills">
-            <button type="button" class="opt-pill" data-rest="1m">1 min</button>
             <button type="button" class="opt-pill" data-rest="1m 30s">1 min 30s</button>
             <button type="button" class="opt-pill" data-rest="2m">2 min</button>
+            <button type="button" class="opt-pill" data-rest="3m">3 min</button>
           </div>
         </div>
         <div class="field-group">
@@ -1068,7 +1099,7 @@
         <div class="setting-row">
           <div>
             <div class="setting-label">App Updates</div>
-            <div class="setting-desc">Current version: <span id="settings-version-inline">v2.33</span></div>
+            <div class="setting-desc">Current version: <span id="settings-version-inline">v2.34</span></div>
           </div>
           <button type="button" id="check-update-btn" class="secondary-btn">Check Now</button>
         </div>
@@ -1121,7 +1152,7 @@
           <button type="button" id="clear-all-btn" class="danger-btn small">Clear</button>
         </div>
       </div>
-      <p class="storage-note">IronLog <span id="settings-version-text">v2.33</span> · Stored privately on your iPhone, 100% offline.</p>
+      <p class="storage-note">IronLog <span id="settings-version-text">v2.34</span> · Stored privately on your iPhone, 100% offline.</p>
     </div>
   </div>
 
@@ -1137,6 +1168,6 @@
   <!-- Toast Notification -->
   <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
-  <script src="app.js?v=2.33"></script>
+  <script src="app.js?v=2.34"></script>
 </body>
 </html>

@@ -4076,6 +4076,80 @@ body {
   margin-left: 6px;
 }
 
+/* Negative Weight Sign Toggle & Partial Reps */
+.weight-sign-btn {
+  appearance: none;
+  border: 1px solid var(--border);
+  background: var(--surface-elevated);
+  color: var(--text-secondary);
+  font-size: 12px;
+  font-weight: 700;
+  line-height: 1;
+  padding: 3px 8px;
+  border-radius: 999px;
+  cursor: pointer;
+  transition: background 0.14s ease, border-color 0.14s ease, color 0.14s ease;
+}
+
+.weight-sign-btn:active {
+  background: var(--surface-pressed);
+  color: var(--text);
+}
+
+.weight-sign-btn.is-negative {
+  background: rgba(56, 189, 248, 0.16);
+  border-color: rgba(56, 189, 248, 0.52);
+  color: #38bdf8;
+}
+
+.partial-reps-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 10px 8px 12px;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+
+.partial-reps-bar.has-partial {
+  border-color: rgba(167, 139, 250, 0.48);
+  background: rgba(167, 139, 250, 0.08);
+}
+
+.edit-partial-bar {
+  margin-bottom: 12px;
+}
+
+.partial-stepper {
+  width: 122px;
+  flex-shrink: 0;
+  background: #0c0c0e;
+}
+
+.partial-stepper .step-btn {
+  width: 34px;
+  font-size: 18px;
+}
+
+.partial-num-input {
+  font-size: 16px;
+  padding: 7px 2px;
+}
+
+.set-partial-tag {
+  font-size: 11px;
+  font-weight: 700;
+  color: #c4b5fd;
+  background: rgba(167, 139, 250, 0.14);
+  border: 1px solid rgba(167, 139, 250, 0.34);
+  padding: 1px 7px;
+  border-radius: 999px;
+  font-variant-numeric: tabular-nums;
+}
+
 .hidden {
   display: none !important;
 }

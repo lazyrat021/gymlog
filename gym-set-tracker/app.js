@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = 'v2.33';
+  const APP_VERSION = 'v2.34';
   const STORAGE_KEY = 'ironlog_sets_v1';
   const SETTINGS_KEY = 'ironlog_settings_v1';
   const TEMPLATES_KEY = 'ironlog_templates_v1';
@@ -355,7 +355,10 @@
   const backoffRefLabel = document.getElementById('backoff-ref-label');
   const backoffCalcPills = document.getElementById('backoff-calc-pills');
   const weightInput = document.getElementById('weight-input');
+  const weightSignBtn = document.getElementById('weight-sign-btn');
   const repsInput = document.getElementById('reps-input');
+  const partialRepsBar = document.getElementById('partial-reps-bar');
+  const partialRepsInput = document.getElementById('partial-reps-input');
   const restTimePills = document.getElementById('rest-time-pills');
   const remarkInput = document.getElementById('remark-input');
   const remarkQuickChips = document.getElementById('remark-quick-chips');
@@ -512,7 +515,9 @@
   const editIdInput = document.getElementById('edit-id');
   const editWorkoutInput = document.getElementById('edit-workout');
   const editWeightInput = document.getElementById('edit-weight');
+  const editWeightSignBtn = document.getElementById('edit-weight-sign-btn');
   const editRepsInput = document.getElementById('edit-reps');
+  const editPartialRepsInput = document.getElementById('edit-partial-reps');
   const editRemarkInput = document.getElementById('edit-remark');
   const editUnitLabel = document.getElementById('edit-unit-label');
   const editCloseBtn = document.getElementById('edit-close-btn');
@@ -1009,7 +1014,7 @@
     const byKey = new Map();
 
     for (const s of sets) {
-      if (!s || !s.id || !s.workout || !Number.isFinite(Number(s.weight)) || Number(s.weight) <= 0) {
+      if (!s || !s.id || !s.workout || !Number.isFinite(Number(s.weight))) {
         continue;
       }
       const key = `${s.workout.toLowerCase()}__${s.unit || 'kg'}`;
@@ -1023,14 +1028,14 @@
       const dates = Array.from(dateMap.keys()).sort((a, b) => a.localeCompare(b));
       if (dates.length < 2) continue; // First session is baseline, not a PR
 
-      let bestWeight = 0;
+      let bestWeight = -Infinity;
       let bestE1rm = 0;
 
       for (let dIdx = 0; dIdx < dates.length; dIdx++) {
         const daySets = dateMap.get(dates[dIdx]);
         let dayTopWeightSet = null;
         let dayTopE1rmSet = null;
-        let dayMaxW = 0;
+        let dayMaxW = -Infinity;
         let dayMaxE1rm = 0;
 
         for (const s of daySets) {
@@ -1054,7 +1059,7 @@
           if (dayTopWeightSet && dayMaxW > bestWeight + 0.001) {
             prIds.add(dayTopWeightSet.id);
           }
-          if (dayTopE1rmSet && dayMaxE1rm > bestE1rm + 0.05) {
+          if (dayTopE1rmSet && dayMaxE1rm > 0 && dayMaxE1rm > bestE1rm + 0.05) {
             prIds.add(dayTopE1rmSet.id);
           }
         }
@@ -1579,12 +1584,14 @@
     if (rawW === undefined || rawW === null || rawW === '') {
       return { weight: null, weightText: '' };
     }
-    if (typeof rawW === 'number' && Number.isFinite(rawW) && rawW >= 0) {
+    if (typeof rawW === 'number' && Number.isFinite(rawW)) {
       return { weight: Math.round(rawW * 100) / 100, weightText: '' };
     }
     if (typeof rawW === 'string') {
       const cleaned = rawW.replace(/kg|lb|lbs|約/gi, '').trim();
-      const rangeMatch = cleaned.match(/^(\d+(?:\.\d+)?)\s*[-–~]\s*(\d+(?:\.\d+)?)$/);
+      const rangeMatch =
+        cleaned.match(/^(-?\d+(?:\.\d+)?)\s*(?:–|~|to|至)\s*(-?\d+(?:\.\d+)?)$/i) ||
+        cleaned.match(/^(\d+(?:\.\d+)?)\s*-\s*(\d+(?:\.\d+)?)$/);
       if (rangeMatch) {
         const low = parseFloat(rangeMatch[1]);
         const high = parseFloat(rangeMatch[2]);
@@ -1592,10 +1599,10 @@
           return { weight: low, weightText: `${formatWeight(low)}–${formatWeight(high)}` };
         }
       }
-      const numMatch = cleaned.match(/(\d+(?:\.\d+)?)/);
+      const numMatch = cleaned.match(/(-?\d+(?:\.\d+)?)/);
       if (numMatch) {
         const n = parseFloat(numMatch[1]);
-        if (Number.isFinite(n) && n >= 0) return { weight: Math.round(n * 100) / 100, weightText: '' };
+        if (Number.isFinite(n)) return { weight: Math.round(n * 100) / 100, weightText: '' };
       }
     }
     return { weight: null, weightText: '' };
@@ -2090,7 +2097,7 @@
     const renderOptionCard = (opt) => {
       const ref = getLastSessionReference(opt.name);
       const lastText = ref
-        ? `Last: ${formatWeight(ref.set.weight)}${escapeHtml(ref.set.unit || 'kg')} × ${ref.set.reps}`
+        ? `Last: ${formatWeight(ref.set.weight)}${escapeHtml(ref.set.unit || 'kg')} × ${formatRepsCompact(ref.set.reps, getSetPartialReps(ref.set))}`
         : 'New';
       const badgeHtml =
         opt.source === 'saved'
@@ -2336,8 +2343,82 @@
 
   function formatWeight(num) {
     const n = Number(num);
-    if (!Number.isFinite(n)) return '0';
+    if (!Number.isFinite(n) || n === 0) return '0';
     return Number.isInteger(n) ? String(n) : String(parseFloat(n.toFixed(2)));
+  }
+
+  function sanitizeWeightInputString(raw) {
+    let s = String(raw || '').replace(/,/g, '.').replace(/[^\d.-]/g, '');
+    const isNeg = s.startsWith('-');
+    s = s.replace(/-/g, '');
+    const dotIdx = s.indexOf('.');
+    if (dotIdx !== -1) {
+      s = s.slice(0, dotIdx + 1) + s.slice(dotIdx + 1).replace(/\./g, '');
+    }
+    return isNeg ? `-${s}` : s;
+  }
+
+  function parseWeightValue(raw) {
+    const s = String(raw === undefined || raw === null ? '' : raw).trim().replace(/,/g, '.');
+    if (!s || s === '-' || s === '.' || s === '-.') return NaN;
+    if (!/^-?(?:\d+\.?\d*|\.\d+)$/.test(s)) return NaN;
+    const n = parseFloat(s);
+    if (!Number.isFinite(n)) return NaN;
+    return n === 0 ? 0 : Math.round(n * 100) / 100;
+  }
+
+  function parsePartialRepsValue(raw) {
+    if (raw === undefined || raw === null || raw === '') return 0;
+    const n = parseInt(raw, 10);
+    if (!Number.isFinite(n) || n <= 0) return 0;
+    return Math.min(999, n);
+  }
+
+  function getSetPartialReps(set) {
+    return set ? parsePartialRepsValue(set.partialReps) : 0;
+  }
+
+  function formatRepsCompact(reps, partialReps = 0) {
+    const p = parsePartialRepsValue(partialReps);
+    return p > 0 ? `${reps}+${p}p` : String(reps);
+  }
+
+  function formatRepsForPrompt(reps, partialReps = 0) {
+    const p = parsePartialRepsValue(partialReps);
+    return p > 0 ? `${reps} reps (+${p} partial)` : `${reps} reps`;
+  }
+
+  function syncWeightSignUI(inputEl, btnEl) {
+    if (!inputEl || !btnEl) return;
+    const val = String(inputEl.value || '').trim();
+    const isNeg = val.startsWith('-') && val !== '-0';
+    btnEl.classList.toggle('is-negative', isNeg);
+    btnEl.textContent = isNeg ? '−' : '±';
+  }
+
+  function toggleWeightSign(inputEl, btnEl) {
+    if (!inputEl) return;
+    const cur = String(inputEl.value || '').trim();
+    if (!cur || cur === '0') {
+      inputEl.value = '-';
+    } else if (cur === '-') {
+      inputEl.value = '';
+    } else if (cur.startsWith('-')) {
+      inputEl.value = cur.slice(1);
+    } else {
+      inputEl.value = `-${cur}`;
+    }
+    syncWeightSignUI(inputEl, btnEl);
+    if (inputEl === weightInput && selectedSetType === 'backoff') {
+      renderBackoffCalculator();
+    }
+    inputEl.focus();
+  }
+
+  function syncPartialRepsBarUI() {
+    if (!partialRepsBar || !partialRepsInput) return;
+    const p = parsePartialRepsValue(partialRepsInput.value);
+    partialRepsBar.classList.toggle('has-partial', p > 0);
   }
 
   function escapeHtml(str) {
@@ -2648,7 +2729,7 @@
             : st === 'backoff'
               ? '<span class="last-set-chip-tag">BO</span>'
               : '';
-        return `<span class="last-set-chip chip-${st}">${tagHtml}<span>${formatWeight(s.weight)}${escapeHtml(s.unit || 'kg')} × ${s.reps}</span></span>`;
+        return `<span class="last-set-chip chip-${st}">${tagHtml}<span>${formatWeight(s.weight)}${escapeHtml(s.unit || 'kg')} × ${formatRepsCompact(s.reps, getSetPartialReps(s))}</span></span>`;
       })
       .join('');
     const moreHtml =
@@ -3028,6 +3109,9 @@
       weightInput.value = formatWeight(recent.weight);
       repsInput.value = String(recent.reps);
     }
+    if (partialRepsInput) partialRepsInput.value = '';
+    syncWeightSignUI(weightInput, weightSignBtn);
+    syncPartialRepsBarUI();
 
     renderWorkoutSuggestions();
     renderLastSessionHint();
@@ -3061,6 +3145,11 @@
     const unit = set.unit || 'kg';
     const isPR = Boolean(prIds && prIds.has(set.id));
     const prHtml = isPR ? '<span class="badge badge-pr">🏆 PR</span>' : '';
+    const partialCount = getSetPartialReps(set);
+    const partialHtml =
+      partialCount > 0
+        ? `<span class="set-partial-tag">+${partialCount} partial</span>`
+        : '';
     const restHtml = set.restTime
       ? `<span class="set-rest-tag">Rest ${escapeHtml(set.restTime)}</span>`
       : '';
@@ -3077,6 +3166,7 @@
               <span class="set-weight">${formatWeight(set.weight)} ${escapeHtml(unit)}</span>
               <span class="set-x">×</span>
               <span class="set-reps">${set.reps} ${set.reps === 1 ? 'rep' : 'reps'}</span>
+              ${partialHtml}
               ${restHtml}
             </div>
             ${remarkHtml}
@@ -3195,6 +3285,9 @@
       const targetBlock = planProg && planProg.nextSlot ? planProg.nextSlot.block : entry;
       repsInput.value = targetBlock && targetBlock.repMin !== null ? String(targetBlock.repMin) : '';
     }
+    if (partialRepsInput) partialRepsInput.value = '';
+    syncWeightSignUI(weightInput, weightSignBtn);
+    syncPartialRepsBarUI();
 
     // Apply the next planned set type (or template default / recent type)
     setFormType(plannedNextType || (recent && recent.setType) || 'normal');
@@ -3419,8 +3512,11 @@
     workoutInput.value = '';
     weightInput.value = '';
     repsInput.value = '';
+    if (partialRepsInput) partialRepsInput.value = '';
     remarkInput.value = '';
     setFormRestTime('');
+    syncWeightSignUI(weightInput, weightSignBtn);
+    syncPartialRepsBarUI();
     syncRemarkChipHighlights(remarkInput, remarkQuickChips);
     updateLogExtrasSummary();
     closeFinishWorkoutModal();
@@ -3509,7 +3605,7 @@
         let refText = 'No previous record';
         if (ref) {
           const typeTag = ref.set.setType === 'top' ? ' Top' : '';
-          refText = `Last: ${formatWeight(ref.set.weight)} ${escapeHtml(ref.set.unit || 'kg')} × ${ref.set.reps}${typeTag} (${ref.totalSets} ${ref.totalSets === 1 ? 'set' : 'sets'})`;
+          refText = `Last: ${formatWeight(ref.set.weight)} ${escapeHtml(ref.set.unit || 'kg')} × ${formatRepsCompact(ref.set.reps, getSetPartialReps(ref.set))}${typeTag} (${ref.totalSets} ${ref.totalSets === 1 ? 'set' : 'sets'})`;
         }
 
         let countLabel;
@@ -4862,7 +4958,7 @@
           .map((ex, idx) => {
             const ref = getLastSessionReference(ex.name);
             const rightText = ref
-              ? `${formatWeight(ref.set.weight)}${escapeHtml(ref.set.unit || 'kg')} × ${ref.set.reps}`
+              ? `${formatWeight(ref.set.weight)}${escapeHtml(ref.set.unit || 'kg')} × ${formatRepsCompact(ref.set.reps, getSetPartialReps(ref.set))}`
               : '—';
             const targetMetaHtml = renderExerciseTargetMetaHtml(ex);
             return `
@@ -5355,7 +5451,7 @@
             const restPart = s.restTime ? ` | Rest: ${s.restTime}` : '';
             const remarkPart = s.remark ? ` | Note: ${s.remark}` : '';
             lines.push(
-              `   - Set ${sIdx + 1} [${typeLabel}]: ${formatWeight(s.weight)} ${s.unit || 'kg'} × ${s.reps} reps${restPart}${remarkPart}`
+              `   - Set ${sIdx + 1} [${typeLabel}]: ${formatWeight(s.weight)} ${s.unit || 'kg'} × ${formatRepsForPrompt(s.reps, getSetPartialReps(s))}${restPart}${remarkPart}`
             );
           });
 
@@ -5377,7 +5473,7 @@
                     : 'Same weight & reps'
                 : '';
             comparisons.push(
-              `- ${grp.name}: Today ${formatWeight(todayBest.weight)}${todayBest.unit || 'kg'} × ${todayBest.reps} vs Last (${prev.date}) ${formatWeight(prev.best.weight)}${prev.best.unit || 'kg'} × ${prev.best.reps}${deltaStr ? ` (${deltaStr})` : ''}`
+              `- ${grp.name}: Today ${formatWeight(todayBest.weight)}${todayBest.unit || 'kg'} × ${formatRepsCompact(todayBest.reps, getSetPartialReps(todayBest))} vs Last (${prev.date}) ${formatWeight(prev.best.weight)}${prev.best.unit || 'kg'} × ${formatRepsCompact(prev.best.reps, getSetPartialReps(prev.best))}${deltaStr ? ` (${deltaStr})` : ''}`
             );
           }
         });
@@ -5582,7 +5678,7 @@
           const setSummary = grp.sets
             .map((s) => {
               const tag = s.setType === 'top' ? 'T' : s.setType === 'backoff' ? 'B' : '';
-              return `${formatWeight(s.weight)}${s.unit || 'kg'}×${s.reps}${tag ? `(${tag})` : ''}`;
+              return `${formatWeight(s.weight)}${s.unit || 'kg'}×${formatRepsCompact(s.reps, getSetPartialReps(s))}${tag ? `(${tag})` : ''}`;
             })
             .join(', ');
           lines.push(`  - ${grp.name}: ${setSummary}`);
@@ -6229,7 +6325,7 @@
         <div class="stat-label">Top Set PR</div>
       </div>
       <div class="stat-card">
-        <div class="stat-value">${formatWeight(Math.round(bestE1RM * 10) / 10)}<small> ${escapeHtml(primaryUnit)}</small></div>
+        <div class="stat-value">${bestE1RM > 0 ? `${formatWeight(Math.round(bestE1RM * 10) / 10)}<small> ${escapeHtml(primaryUnit)}</small>` : '—'}</div>
         <div class="stat-label">Est. 1RM</div>
       </div>
     `;
@@ -6306,14 +6402,15 @@
     const plotH = height - padT - padB;
 
     const weights = points.map((p) => p.weight);
+    const hasNegative = weights.some((w) => w < 0);
     let minW = Math.min(...weights);
     let maxW = Math.max(...weights);
     if (minW === maxW) {
-      minW = Math.max(0, minW - 5);
+      minW = hasNegative ? minW - 5 : Math.max(0, minW - 5);
       maxW = maxW + 5;
     } else {
       const span = maxW - minW;
-      minW = Math.max(0, minW - span * 0.15);
+      minW = hasNegative ? minW - span * 0.15 : Math.max(0, minW - span * 0.15);
       maxW = maxW + span * 0.15;
     }
 
@@ -6820,8 +6917,9 @@
   function handleLogSubmit(e) {
     e.preventDefault();
     const workout = normalizeWorkoutName(workoutInput.value);
-    const weight = parseFloat(weightInput.value);
+    const weight = parseWeightValue(weightInput.value);
     const reps = parseInt(repsInput.value, 10);
+    const partialReps = partialRepsInput ? parsePartialRepsValue(partialRepsInput.value) : 0;
     const remark = remarkInput.value.trim();
 
     if (!workout) {
@@ -6829,7 +6927,7 @@
       showToast('Enter a workout name');
       return;
     }
-    if (!Number.isFinite(weight) || weight < 0) {
+    if (!Number.isFinite(weight)) {
       weightInput.focus();
       showToast('Enter a valid weight');
       return;
@@ -6850,6 +6948,7 @@
       unit: settings.unit,
       setType: loggedType,
       reps,
+      partialReps,
       restTime: selectedRestTime,
       remark
     };
@@ -6887,7 +6986,9 @@
       }
     }
 
-    // Keep workout, weight, and reps populated for fast consecutive set logging; clear remark
+    // Keep workout, weight, and reps populated for fast consecutive set logging; clear partial reps & remark
+    if (partialRepsInput) partialRepsInput.value = '';
+    syncPartialRepsBarUI();
     remarkInput.value = '';
     syncRemarkChipHighlights(remarkInput, remarkQuickChips);
     updateLogExtrasSummary();
@@ -6899,7 +7000,8 @@
     const prPrefix = isNewPR ? '🏆 NEW PR! · ' : '';
     const undoSetId = newSet.id;
     const prevRemark = remark;
-    showToast(`${prPrefix}${typeLabel} · ${formatWeight(weight)}${settings.unit} × ${reps}${nextSetNotice}`, {
+    const prevPartial = partialReps;
+    showToast(`${prPrefix}${typeLabel} · ${formatWeight(weight)}${settings.unit} × ${formatRepsCompact(reps, partialReps)}${nextSetNotice}`, {
       duration: 3600,
       actionLabel: 'Undo',
       onAction: () => {
@@ -6908,6 +7010,10 @@
         if (sets.length === beforeLen) return;
         saveSets();
         setFormType(loggedType);
+        if (partialRepsInput && prevPartial > 0) {
+          partialRepsInput.value = String(prevPartial);
+          syncPartialRepsBarUI();
+        }
         if (prevRemark) {
           remarkInput.value = prevRemark;
           syncRemarkChipHighlights(remarkInput, remarkQuickChips);
@@ -6926,7 +7032,12 @@
     editIdInput.value = item.id;
     editWorkoutInput.value = item.workout;
     editWeightInput.value = formatWeight(item.weight);
+    syncWeightSignUI(editWeightInput, editWeightSignBtn);
     editRepsInput.value = String(item.reps);
+    if (editPartialRepsInput) {
+      const p = getSetPartialReps(item);
+      editPartialRepsInput.value = p > 0 ? String(p) : '';
+    }
     editRemarkInput.value = item.remark || '';
     editUnitLabel.textContent = item.unit || settings.unit;
     setEditFormType(item.setType || 'normal');
@@ -6947,11 +7058,12 @@
     if (!item) return;
 
     const workout = normalizeWorkoutName(editWorkoutInput.value);
-    const weight = parseFloat(editWeightInput.value);
+    const weight = parseWeightValue(editWeightInput.value);
     const reps = parseInt(editRepsInput.value, 10);
+    const partialReps = editPartialRepsInput ? parsePartialRepsValue(editPartialRepsInput.value) : 0;
     const remark = editRemarkInput.value.trim();
 
-    if (!workout || !Number.isFinite(weight) || weight < 0 || !Number.isFinite(reps) || reps < 1) {
+    if (!workout || !Number.isFinite(weight) || !Number.isFinite(reps) || reps < 1) {
       showToast('Please check your inputs');
       return;
     }
@@ -6959,6 +7071,7 @@
     item.workout = workout;
     item.weight = weight;
     item.reps = reps;
+    item.partialReps = partialReps;
     item.setType = editSetType;
     item.restTime = editRestTime;
     item.remark = remark;
@@ -7041,6 +7154,7 @@
             unit: item.unit === 'lb' ? 'lb' : 'kg',
             setType: ['top', 'backoff', 'normal'].includes(item.setType) ? item.setType : 'normal',
             reps: Math.max(1, parseInt(item.reps, 10)),
+            partialReps: parsePartialRepsValue(item.partialReps),
             restTime: typeof item.restTime === 'string' ? item.restTime : '',
             remark: typeof item.remark === 'string' ? item.remark : ''
           });
@@ -7397,6 +7511,7 @@
       unit: item.unit === 'lb' ? 'lb' : 'kg',
       setType: ['top', 'backoff', 'normal'].includes(item.setType) ? item.setType : 'normal',
       reps: Math.max(1, parseInt(item.reps, 10)),
+      partialReps: parsePartialRepsValue(item.partialReps),
       restTime: typeof item.restTime === 'string' ? item.restTime : '',
       remark: typeof item.remark === 'string' ? item.remark : ''
     };
@@ -8117,17 +8232,47 @@
       syncRemarkChipHighlights(editRemarkInput, editRemarkQuickChips)
     );
 
-    // Stepper buttons
+    // Stepper buttons (Weight allows negative e.g. -35kg; Partial allows 0+)
     document.querySelectorAll('.step-btn').forEach((btn) => {
       btn.addEventListener('click', () => {
-        const target = btn.dataset.step === 'weight' ? weightInput : repsInput;
+        const stepKind = btn.dataset.step;
         const delta = parseFloat(btn.dataset.delta);
-        const current = parseFloat(target.value) || 0;
-        const min = btn.dataset.step === 'weight' ? 0 : 1;
-        const next = Math.max(min, Math.round((current + delta) * 100) / 100);
-        target.value = btn.dataset.step === 'weight' ? formatWeight(next) : String(Math.round(next));
+        if (stepKind === 'weight') {
+          const parsed = parseWeightValue(weightInput.value);
+          const current = Number.isFinite(parsed) ? parsed : 0;
+          const next = Math.max(-500, Math.round((current + delta) * 100) / 100);
+          weightInput.value = formatWeight(next);
+          syncWeightSignUI(weightInput, weightSignBtn);
+          if (selectedSetType === 'backoff') renderBackoffCalculator();
+        } else if (stepKind === 'reps') {
+          const current = parseInt(repsInput.value, 10) || 0;
+          const next = Math.max(1, Math.round(current + delta));
+          repsInput.value = String(next);
+        } else if (stepKind === 'partial' && partialRepsInput) {
+          const current = parsePartialRepsValue(partialRepsInput.value);
+          const next = Math.min(999, Math.max(0, current + Math.round(delta)));
+          partialRepsInput.value = next > 0 ? String(next) : '';
+          syncPartialRepsBarUI();
+        } else if (stepKind === 'edit-partial' && editPartialRepsInput) {
+          const current = parsePartialRepsValue(editPartialRepsInput.value);
+          const next = Math.min(999, Math.max(0, current + Math.round(delta)));
+          editPartialRepsInput.value = next > 0 ? String(next) : '';
+        }
       });
     });
+
+    if (weightSignBtn) {
+      weightSignBtn.addEventListener('click', () => toggleWeightSign(weightInput, weightSignBtn));
+    }
+    if (editWeightSignBtn) {
+      editWeightSignBtn.addEventListener('click', () =>
+        toggleWeightSign(editWeightInput, editWeightSignBtn)
+      );
+    }
+
+    if (partialRepsInput) {
+      partialRepsInput.addEventListener('input', syncPartialRepsBarUI);
+    }
 
     // Workout input & suggestions
     workoutInput.addEventListener('input', () => {
@@ -8140,13 +8285,25 @@
     });
 
     weightInput.addEventListener('input', () => {
+      const cleaned = sanitizeWeightInputString(weightInput.value);
+      if (cleaned !== weightInput.value) weightInput.value = cleaned;
+      syncWeightSignUI(weightInput, weightSignBtn);
       if (selectedSetType === 'backoff') renderBackoffCalculator();
     });
+
+    if (editWeightInput) {
+      editWeightInput.addEventListener('input', () => {
+        const cleaned = sanitizeWeightInputString(editWeightInput.value);
+        if (cleaned !== editWeightInput.value) editWeightInput.value = cleaned;
+        syncWeightSignUI(editWeightInput, editWeightSignBtn);
+      });
+    }
 
     backoffCalcPills.addEventListener('click', (e) => {
       const pill = e.target.closest('.backoff-pill');
       if (!pill) return;
       weightInput.value = pill.dataset.backoffWeight;
+      syncWeightSignUI(weightInput, weightSignBtn);
       repsInput.focus();
       showToast(`Backoff set to ${pill.dataset.backoffWeight} ${settings.unit}`);
     });
@@ -8173,7 +8330,10 @@
           if (t && ['normal', 'top', 'backoff'].includes(t) && t !== selectedSetType) {
             setFormType(t);
           }
-          if (w) weightInput.value = w;
+          if (w) {
+            weightInput.value = w;
+            syncWeightSignUI(weightInput, weightSignBtn);
+          }
           if (r) repsInput.value = r;
           renderBackoffCalculator();
           showToast(`Coach target applied${w ? ` · ${w} ${settings.unit}` : ''}${r ? ` × ${r}` : ''}`);
@@ -8182,6 +8342,7 @@
         const applyBtn = e.target.closest('.overload-apply-btn');
         if (!applyBtn) return;
         weightInput.value = applyBtn.dataset.applyWeight;
+        syncWeightSignUI(weightInput, weightSignBtn);
         repsInput.value = applyBtn.dataset.applyReps;
         renderBackoffCalculator();
         showToast(`Target applied · ${applyBtn.dataset.applyWeight} × ${applyBtn.dataset.applyReps}`);
@@ -8284,8 +8445,11 @@
       workoutInput.value = '';
       weightInput.value = '';
       repsInput.value = '';
+      if (partialRepsInput) partialRepsInput.value = '';
       remarkInput.value = '';
       setFormRestTime('');
+      syncWeightSignUI(weightInput, weightSignBtn);
+      syncPartialRepsBarUI();
       syncRemarkChipHighlights(remarkInput, remarkQuickChips);
       updateClearWorkoutBtn();
       renderWorkoutSuggestions();
