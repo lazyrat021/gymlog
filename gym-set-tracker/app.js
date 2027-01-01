@@ -1,7 +1,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = 'v2.34';
+  const APP_VERSION = 'v2.35';
   const STORAGE_KEY = 'ironlog_sets_v1';
   const SETTINGS_KEY = 'ironlog_settings_v1';
   const TEMPLATES_KEY = 'ironlog_templates_v1';
@@ -2822,14 +2822,18 @@
       return;
     }
 
-    const step = settings.unit === 'lb' ? 5 : 2.5;
+    // Use fine rounding (0.5, or 0.1 below 10) so lighter weights never collide or round up inaccurately
+    const roundStep = baseWeight < 10 ? 0.1 : 0.5;
     const drops = [10, 15, 20];
 
     backoffRefLabel.textContent = refSource;
     backoffCalcPills.innerHTML = drops
       .map((pct) => {
         const raw = baseWeight * (1 - pct / 100);
-        const rounded = Math.max(step, Math.round(raw / step) * step);
+        const rounded = Math.max(
+          roundStep,
+          Math.round(Math.round(raw / roundStep) * roundStep * 100) / 100
+        );
         const valText = formatWeight(rounded);
         return `
           <button type="button" class="backoff-pill" data-backoff-weight="${valText}">
